@@ -1,0 +1,6 @@
+{
+  "name": "Mizan — Kunlik Hayot va Ibodat Kundaligi",
+  "description": "Namoz, Qur'on vaqti, uyqu, amallar, vazifalar, odamiylik, kitob o'qish, o'zini tahlil qilish, sportlar va Gemini AI maslahatchisini birlashtirgan shaxsiy rivojlanish ilovasi.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

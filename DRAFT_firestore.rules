@@ -1,0 +1,227 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidDateKey(dateKey) {
+      return dateKey is string && dateKey.size() == 10 && dateKey.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function isValidGoals(goals) {
+      return goals is map
+        && goals.keys().hasAll(['namozTarget', 'uyquHoursTarget', 'quronMinutesTarget', 'kitobPagesTarget', 'sportMinutesTarget'])
+        && goals.keys().hasOnly(['namozTarget', 'uyquHoursTarget', 'quronMinutesTarget', 'kitobPagesTarget', 'sportMinutesTarget'])
+        && goals.namozTarget is int && goals.namozTarget >= 1 && goals.namozTarget <= 5
+        && goals.uyquHoursTarget is number && goals.uyquHoursTarget >= 4 && goals.uyquHoursTarget <= 12
+        && goals.quronMinutesTarget is int && goals.quronMinutesTarget >= 5 && goals.quronMinutesTarget <= 300
+        && goals.kitobPagesTarget is int && goals.kitobPagesTarget >= 1 && goals.kitobPagesTarget <= 500
+        && goals.sportMinutesTarget is int && goals.sportMinutesTarget >= 5 && goals.sportMinutesTarget <= 300;
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'theme', 'lockEnabled', 'lockHash', 'goals', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'theme', 'lockEnabled', 'lockHash', 'goals', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.theme in ['light', 'dark', 'night']
+        && data.lockEnabled is bool
+        && data.lockHash is string && data.lockHash.size() <= 128
+        && isValidGoals(data.goals)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNamoz(n) {
+      return n is map
+        && n.keys().hasAll(['bomdod', 'peshin', 'asr', 'shom', 'xufton', 'tahajjud', 'vitr', 'sunnatCompleted'])
+        && n.keys().hasOnly(['bomdod', 'peshin', 'asr', 'shom', 'xufton', 'tahajjud', 'vitr', 'sunnatCompleted'])
+        && n.bomdod is bool
+        && n.peshin is bool
+        && n.asr is bool
+        && n.shom is bool
+        && n.xufton is bool
+        && n.tahajjud is bool
+        && n.vitr is bool
+        && n.sunnatCompleted is int && n.sunnatCompleted >= 0 && n.sunnatCompleted <= 12;
+    }
+
+    function isValidUyqu(u) {
+      return u is map
+        && u.keys().hasAll(['bedTime', 'wakeTime', 'durationMinutes', 'quality', 'napMinutes'])
+        && u.keys().hasOnly(['bedTime', 'wakeTime', 'durationMinutes', 'quality', 'napMinutes'])
+        && u.bedTime is string && u.bedTime.size() <= 10
+        && u.wakeTime is string && u.wakeTime.size() <= 10
+        && u.durationMinutes is int && u.durationMinutes >= 0 && u.durationMinutes <= 1440
+        && u.quality is int && u.quality >= 0 && u.quality <= 5
+        && u.napMinutes is int && u.napMinutes >= 0 && u.napMinutes <= 300;
+    }
+
+    function isValidAmallar(a) {
+      return a is map
+        && a.keys().hasAll(['zikrCount', 'salovatCount', 'istigforCount', 'sadaqaDone', 'parentsCareDone', 'customDeeds'])
+        && a.keys().hasOnly(['zikrCount', 'salovatCount', 'istigforCount', 'sadaqaDone', 'parentsCareDone', 'customDeeds'])
+        && a.zikrCount is int && a.zikrCount >= 0 && a.zikrCount <= 100000
+        && a.salovatCount is int && a.salovatCount >= 0 && a.salovatCount <= 100000
+        && a.istigforCount is int && a.istigforCount >= 0 && a.istigforCount <= 100000
+        && a.sadaqaDone is bool
+        && a.parentsCareDone is bool
+        && a.customDeeds is list && a.customDeeds.size() <= 20
+        && (a.customDeeds.size() == 0 || (a.customDeeds[0] is string && a.customDeeds[0].size() <= 120));
+    }
+
+    function isValidVazifalarList(list) {
+      return list is list && list.size() <= 40
+        && (list.size() == 0 || (
+          list[0] is map
+          && list[0].keys().hasAll(['id', 'title', 'done', 'priority', 'timeSlot'])
+          && list[0].keys().hasOnly(['id', 'title', 'done', 'priority', 'timeSlot'])
+          && list[0].id is string && list[0].id.size() <= 64
+          && list[0].title is string && list[0].title.size() >= 1 && list[0].title.size() <= 140
+          && list[0].done is bool
+          && list[0].priority in ['muhim', 'orta', 'oddiy']
+          && list[0].timeSlot is string && list[0].timeSlot.size() <= 30
+        ));
+    }
+
+    function isValidOdamiylik(o) {
+      return o is map
+        && o.keys().hasAll(['patience', 'kindness', 'honesty', 'helpOthers', 'gratitude', 'note'])
+        && o.keys().hasOnly(['patience', 'kindness', 'honesty', 'helpOthers', 'gratitude', 'note'])
+        && o.patience is bool
+        && o.kindness is bool
+        && o.honesty is bool
+        && o.helpOthers is bool
+        && o.gratitude is bool
+        && o.note is string && o.note.size() <= 500;
+    }
+
+    function isValidKitob(k) {
+      return k is map
+        && k.keys().hasAll(['bookTitle', 'pagesRead', 'minutesRead', 'notes'])
+        && k.keys().hasOnly(['bookTitle', 'pagesRead', 'minutesRead', 'notes'])
+        && k.bookTitle is string && k.bookTitle.size() <= 120
+        && k.pagesRead is int && k.pagesRead >= 0 && k.pagesRead <= 2000
+        && k.minutesRead is int && k.minutesRead >= 0 && k.minutesRead <= 1440
+        && k.notes is string && k.notes.size() <= 600;
+    }
+
+    function isValidTahlil(t) {
+      return t is map
+        && t.keys().hasAll(['mood', 'bestDeed', 'toImprove', 'gratitudeNote'])
+        && t.keys().hasOnly(['mood', 'bestDeed', 'toImprove', 'gratitudeNote'])
+        && t.mood is int && t.mood >= 0 && t.mood <= 5
+        && t.bestDeed is string && t.bestDeed.size() <= 500
+        && t.toImprove is string && t.toImprove.size() <= 500
+        && t.gratitudeNote is string && t.gratitudeNote.size() <= 500;
+    }
+
+    function isValidSportlar(s) {
+      return s is map
+        && s.keys().hasAll(['activity', 'minutes', 'steps', 'intensity'])
+        && s.keys().hasOnly(['activity', 'minutes', 'steps', 'intensity'])
+        && s.activity is string && s.activity.size() <= 80
+        && s.minutes is int && s.minutes >= 0 && s.minutes <= 600
+        && s.steps is int && s.steps >= 0 && s.steps <= 100000
+        && s.intensity in ['yengil', 'orta', 'yuqori'];
+    }
+
+    function isValidQuron(q) {
+      return q is map
+        && q.keys().hasAll(['surah', 'juz', 'pages', 'minutes', 'ayahRange'])
+        && q.keys().hasOnly(['surah', 'juz', 'pages', 'minutes', 'ayahRange'])
+        && q.surah is string && q.surah.size() <= 80
+        && q.juz is int && q.juz >= 0 && q.juz <= 30
+        && q.pages is int && q.pages >= 0 && q.pages <= 604
+        && q.minutes is int && q.minutes >= 0 && q.minutes <= 1440
+        && q.ayahRange is string && q.ayahRange.size() <= 40;
+    }
+
+    function isValidDailyLog(data, userId, dateKey) {
+      return data.keys().hasAll(['ownerId', 'dateKey', 'namoz', 'uyqu', 'amallar', 'vazifalar', 'odamiylik', 'kitob', 'tahlil', 'sportlar', 'quron', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'dateKey', 'namoz', 'uyqu', 'amallar', 'vazifalar', 'odamiylik', 'kitob', 'tahlil', 'sportlar', 'quron', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && isValidDateKey(data.dateKey)
+        && data.dateKey == dateKey
+        && isValidNamoz(data.namoz)
+        && isValidUyqu(data.uyqu)
+        && isValidAmallar(data.amallar)
+        && isValidVazifalarList(data.vazifalar)
+        && isValidOdamiylik(data.odamiylik)
+        && isValidKitob(data.kitob)
+        && isValidTahlil(data.tahlil)
+        && isValidSportlar(data.sportlar)
+        && isValidQuron(data.quron)
+        && data.updatedAt is timestamp;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['theme', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['lockEnabled', 'lockHash', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['goals', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'theme', 'lockEnabled', 'lockHash', 'goals', 'updatedAt'])
+        );
+      allow delete: if isValidId(userId) && isOwner(userId);
+
+      match /dailyLogs/{dateKey} {
+        allow get: if isValidId(userId) && isValidDateKey(dateKey) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId)
+          && isValidDateKey(dateKey)
+          && isOwner(userId)
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && isValidDailyLog(incoming(), userId, dateKey)
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId)
+          && isValidDateKey(dateKey)
+          && isOwner(userId)
+          && isValidDailyLog(incoming(), userId, dateKey)
+          && incoming().ownerId == existing().ownerId
+          && incoming().dateKey == existing().dateKey
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['namoz', 'uyqu', 'amallar', 'vazifalar', 'odamiylik', 'kitob', 'tahlil', 'sportlar', 'quron', 'updatedAt']);
+        allow delete: if isValidId(userId) && isValidDateKey(dateKey) && isOwner(userId);
+      }
+    }
+  }
+}
