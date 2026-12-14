@@ -2,7 +2,7 @@ import 'dotenv/config';
 import express from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { GoogleGenAI } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -20,6 +20,7 @@ Sohalaring:
 - Kitob o'qish odatini shakllantirish
 - O'zini tahlil qilish (muhosaba) va ruhiy muvozanat
 - Jismoniy faollik va sport
+- Maktab / o'quv dars jadvaliga moslashish
 
 Javoblaring aniq, qisqa-lo'nda, ilhomlantiruvchi va amaliy qadamlarga boy bo'lsin. Agar foydalanuvchining kunlik statistikasi berilsa, uni maqtab, eng zaif qolayotgan 1-2 yo'nalish bo'yicha yumshoq va foydali tavsiya ber.`;
 
@@ -43,7 +44,7 @@ async function startServer() {
       }
 
       const message = typeof req.body?.message === 'string' ? req.body.message.trim() : '';
-      const history = Array.isArray(req.body?.history) ? req.body.history.slice(-8) : [];
+      const rawHistory = Array.isArray(req.body?.history) ? req.body.history.slice(-10) : [];
       const userContext =
         typeof req.body?.contextSummary === 'string' ? req.body.contextSummary.slice(0, 1500) : '';
 
@@ -61,12 +62,28 @@ async function startServer() {
         },
       });
 
-      const formattedHistory = history
-        .filter(
-          (item: { role?: string; text?: string }) =>
-            item && (item.role === 'user' || item.role === 'assistant') && typeof item.text === 'string',
+      const validHistory = rawHistory.filter(
+        (item: { role?: string; text?: string }) =>
+          item &&
+          (item.role === 'user' || item.role === 'assistant') &&
+          typeof item.text === 'string' &&
+          item.text.trim().length > 0,
+      );
+
+      // Avoid duplicating the current message if the client included it at the end of history
+      const trimmedHistory =
+        validHistory.length > 0 &&
+        validHistory[validHistory.length - 1].role === 'user' &&
+        validHistory[validHistory.length - 1].text.trim() === message
+          ? validHistory.slice(0, -1)
+          : validHistory;
+
+      const formattedHistory = trimmedHistory
+        .slice(-6)
+        .map(
+          (item: { role: string; text: string }) =>
+            `${item.role === 'user' ? 'Foydalanuvchi' : 'Maslahatchi'}: ${item.text.slice(0, 800)}`,
         )
-        .map((item: { role: string; text: string }) => `${item.role === 'user' ? 'Foydalanuvchi' : 'Maslahatchi'}: ${item.text.slice(0, 800)}`)
         .join('\n');
 
       const promptParts: string[] = [];
@@ -76,20 +93,24 @@ async function startServer() {
       if (formattedHistory) {
         promptParts.push(`Oldingi suhbat:\n${formattedHistory}`);
       }
-      promptParts.push(`Foydalanuvchi savoli:\n${message}`);
+      promptParts.push(`Foydalanuvchining joriy xabari:\n${message}`);
 
       const prompt = promptParts.join('\n\n');
-      const modelsToTry = ['gemini-4-hydrogen', 'gemini-4-hydrogen', 'gemini-3.5-flash-lite'];
+      const modelsToTry = ['gemini-4-hydrogen', 'gemini-3.5-flash-lite'] as const;
       let replyText: string | undefined;
       let lastError: unknown = null;
 
       for (let attempt = 0; attempt < modelsToTry.length; attempt += 1) {
+        const modelName = modelsToTry[attempt];
         try {
           const response = await ai.models.generateContent({
-            model: modelsToTry[attempt],
+            model: modelName,
             contents: prompt,
             config: {
               systemInstruction: SYSTEM_INSTRUCTION,
+              ...(modelName === 'gemini-4-hydrogen'
+                ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+                : {}),
             },
           });
           replyText = response.text?.trim();
@@ -97,11 +118,16 @@ async function startServer() {
         } catch (err) {
           lastError = err;
           const msg = err instanceof Error ? err.message : String(err);
-          const isTransient = msg.includes('503') || msg.includes('UNAVAILABLE') || msg.includes('429');
-          if (!isTransient || attempt === modelsToTry.length - 1) {
+          const isRetryable =
+            msg.includes('503') ||
+            msg.includes('UNAVAILABLE') ||
+            msg.includes('429') ||
+            msg.includes('404') ||
+            msg.includes('NOT_FOUND');
+          if (!isRetryable || attempt === modelsToTry.length - 1) {
             throw err;
           }
-          await new Promise((resolve) => setTimeout(resolve, 600 * (attempt + 1)));
+          await new Promise((resolve) => setTimeout(resolve, 400));
         }
       }
 
@@ -119,12 +145,16 @@ async function startServer() {
     } catch (error) {
       const rawMsg = error instanceof Error ? error.message : 'Server xatoligi yuz berdi';
       console.error('Gemini assistant error:', rawMsg);
+      const isKeyError =
+        rawMsg.includes('API_KEY_INVALID') || rawMsg.includes('PERMISSION_DENIED') || rawMsg.includes('403');
       const isOverloaded =
         rawMsg.includes('503') || rawMsg.includes('UNAVAILABLE') || rawMsg.includes('high demand');
-      const friendlyMsg = isOverloaded
-        ? "Hozirda AI serveri vaqtincha band. Bir necha soniyadan so'ng qayta urinib ko'ring."
-        : `AI maslahatchi bilan bog'lanishda xatolik yuz berdi. Iltimos, qayta urinib ko'ring.`;
-      res.status(isOverloaded ? 503 : 500).json({ error: friendlyMsg });
+      const friendlyMsg = isKeyError
+        ? "Gemini API kaliti yaroqsiz yoki topilmadi. Settings > Secrets bo'limini tekshiring."
+        : isOverloaded
+          ? "Hozirda AI serveri vaqtincha band. Bir necha soniyadan so'ng qayta urinib ko'ring."
+          : `AI maslahatchi bilan bog'lanishda xatolik yuz berdi. Iltimos, qayta urinib ko'ring.`;
+      res.status(isOverloaded ? 503 : isKeyError ? 403 : 500).json({ error: friendlyMsg });
     }
   });
 

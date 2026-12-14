@@ -11,6 +11,7 @@ import {
   LayoutDashboard,
   ListTodo,
   Lock,
+  LogOut,
   Moon,
   Settings,
   Sparkles,
@@ -33,6 +34,7 @@ import { UyquSection } from './components/sections/UyquSection';
 import { VazifalarSection } from './components/sections/VazifalarSection';
 import { SettingsView } from './components/SettingsView';
 import { StatisticsView } from './components/StatisticsView';
+import { WelcomeScreen } from './components/WelcomeScreen';
 import { DEFAULT_WEEKLY_SCHEDULE, type ScheduleSlot } from './data/defaultSchedule';
 import {
   auth,
@@ -65,6 +67,9 @@ const LS_SCHEDULE_KEY = 'mizan_schedule_v1';
 const LS_CITY_KEY = 'mizan_prayer_city_v1';
 const LS_SCHOOL_KEY = 'mizan_asr_school_v1';
 const LS_OVERRIDES_KEY = 'mizan_prayer_overrides_v1';
+const LS_ENTRY_MODE_KEY = 'mizan_entry_mode_v1';
+
+type EntryMode = 'named' | 'guest' | null;
 
 const NAV_SECTIONS: { id: NavViewId; label: string; icon: typeof Sun }[] = [
   { id: 'overview', label: "Umumiy ko'rinish", icon: LayoutDashboard },
@@ -147,8 +152,27 @@ function loadInitialOverrides(): Partial<DailyPrayerTimes> {
   return {};
 }
 
+function loadInitialEntryMode(): EntryMode {
+  try {
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('autostart') === '1') {
+        return 'guest';
+      }
+    }
+    const saved = localStorage.getItem(LS_ENTRY_MODE_KEY);
+    if (saved === 'named' || saved === 'guest') {
+      return saved;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return null;
+}
+
 export default function App() {
   const [profile, setProfile] = useState<UserProfile>(() => loadInitialProfile());
+  const [entryMode, setEntryMode] = useState<EntryMode>(() => loadInitialEntryMode());
   const [logs, setLogs] = useState<Record<string, DailyLog>>(() => loadInitialLogs());
   const [schedule, setSchedule] = useState<ScheduleSlot[]>(() => loadInitialSchedule());
   const [prayerCityId, setPrayerCityId] = useState<string>(() =>
@@ -223,6 +247,18 @@ export default function App() {
       // ignore quota
     }
   }, [prayerCityId, asrSchool, customPrayerTimes]);
+
+  useEffect(() => {
+    try {
+      if (entryMode) {
+        localStorage.setItem(LS_ENTRY_MODE_KEY, entryMode);
+      } else {
+        localStorage.removeItem(LS_ENTRY_MODE_KEY);
+      }
+    } catch {
+      // ignore quota
+    }
+  }, [entryMode]);
 
   // Auth listener
   useEffect(() => {
@@ -313,10 +349,32 @@ export default function App() {
   const handleUpdateProfile = (next: UserProfile) => {
     const clean = sanitizeProfileForStorage(next, cloudUid || 'local-user');
     setProfile(clean);
+    if (clean.displayName !== 'Mehmon' && clean.displayName !== 'Foydalanuvchi') {
+      setEntryMode('named');
+    }
     if (clean.lockEnabled && !profile.lockEnabled) {
       setIsUnlocked(true);
     }
     scheduleCloudProfileSave(clean);
+  };
+
+  const handleEnterWithName = (name: string) => {
+    const clean = sanitizeProfileForStorage(
+      { ...profile, displayName: name },
+      cloudUid || 'local-user',
+    );
+    setProfile(clean);
+    setEntryMode('named');
+    scheduleCloudProfileSave(clean);
+  };
+
+  const handleEnterAsGuest = () => {
+    const clean = sanitizeProfileForStorage(
+      { ...profile, displayName: 'Mehmon' },
+      cloudUid || 'local-user',
+    );
+    setProfile(clean);
+    setEntryMode('guest');
   };
 
   const currentLog = useMemo(() => {
@@ -420,6 +478,16 @@ export default function App() {
         displayName={profile.displayName}
         expectedHash={profile.lockHash}
         onUnlock={() => setIsUnlocked(true)}
+      />
+    );
+  }
+
+  if (!entryMode) {
+    return (
+      <WelcomeScreen
+        initialName={profile.displayName}
+        onEnterWithName={handleEnterWithName}
+        onEnterAsGuest={handleEnterAsGuest}
       />
     );
   }
@@ -553,19 +621,34 @@ export default function App() {
                   {profile.displayName}
                 </div>
                 <div className="text-[11px] text-[var(--text-muted)] truncate">
-                  {cloudUser ? 'Bulut bilan sinxron' : 'Lokal saqlash'}
+                  {cloudUser
+                    ? 'Bulut bilan sinxron'
+                    : entryMode === 'guest'
+                      ? 'Mehmon rejimi'
+                      : 'Lokal saqlash'}
                 </div>
               </div>
-              {profile.lockEnabled && (
+              <div className="flex items-center gap-1.5 shrink-0">
+                {profile.lockEnabled && (
+                  <button
+                    type="button"
+                    onClick={() => setIsUnlocked(false)}
+                    aria-label="Ilovani qulflash"
+                    className="w-9 h-9 rounded-lg border border-[var(--border-subtle)] flex items-center justify-center hover:border-[var(--accent)]"
+                  >
+                    <Lock className="w-4 h-4" />
+                  </button>
+                )}
                 <button
                   type="button"
-                  onClick={() => setIsUnlocked(false)}
-                  aria-label="Ilovani qulflash"
+                  onClick={() => setEntryMode(null)}
+                  aria-label="Kirish ekraniga qaytish"
+                  title="Ismni o'zgartirish yoki chiqish"
                   className="w-9 h-9 rounded-lg border border-[var(--border-subtle)] flex items-center justify-center hover:border-[var(--accent)]"
                 >
-                  <Lock className="w-4 h-4" />
+                  <LogOut className="w-4 h-4" />
                 </button>
-              )}
+              </div>
             </div>
           </div>
         </aside>
@@ -721,9 +804,11 @@ export default function App() {
               logs={logs}
               cloudUser={cloudUser}
               syncMessage={syncMessage}
+              isGuest={entryMode === 'guest'}
               onUpdateProfile={handleUpdateProfile}
               onImportLogs={handleImportLogs}
               onLockNow={() => setIsUnlocked(false)}
+              onReturnToWelcome={() => setEntryMode(null)}
               onGoogleSignIn={handleGoogleSignIn}
               onGoogleSignOut={handleGoogleSignOut}
               onForceCloudSync={handleForceCloudSync}

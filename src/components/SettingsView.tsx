@@ -21,9 +21,11 @@ interface SettingsViewProps {
   logs: Record<string, DailyLog>;
   cloudUser: User | null;
   syncMessage: string | null;
+  isGuest: boolean;
   onUpdateProfile: (next: UserProfile) => void;
   onImportLogs: (importedProfile: Partial<UserProfile>, importedLogs: Record<string, DailyLog>) => void;
   onLockNow: () => void;
+  onReturnToWelcome: () => void;
   onGoogleSignIn: () => Promise<void>;
   onGoogleSignOut: () => Promise<void>;
   onForceCloudSync: () => Promise<void>;
@@ -34,9 +36,11 @@ export function SettingsView({
   logs,
   cloudUser,
   syncMessage,
+  isGuest,
   onUpdateProfile,
   onImportLogs,
   onLockNow,
+  onReturnToWelcome,
   onGoogleSignIn,
   onGoogleSignOut,
   onForceCloudSync,
@@ -167,7 +171,12 @@ export function SettingsView({
           onSubmit={handleSaveName}
           className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 space-y-4"
         >
-          <h2 className="text-base font-semibold text-[var(--text-primary)]">Shaxsiy ism</h2>
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="text-base font-semibold text-[var(--text-primary)]">Shaxsiy ism</h2>
+            {isGuest && (
+              <span className="text-xs font-medium text-[var(--accent-text)]">Mehmon rejimi</span>
+            )}
+          </div>
           <p className="text-xs text-[var(--text-muted)]">
             Ismingiz asosiy sahifada salomlashuv va hisobotlarda ko'rsatiladi
           </p>
@@ -189,9 +198,20 @@ export function SettingsView({
               Saqlash
             </button>
           </div>
-          {nameSaved && (
-            <p className="text-xs font-medium text-[var(--accent)]">Ismingiz saqlandi.</p>
-          )}
+          <div className="flex items-center justify-between gap-3 pt-1">
+            {nameSaved ? (
+              <p className="text-xs font-medium text-[var(--accent)]">Ismingiz saqlandi.</p>
+            ) : (
+              <span />
+            )}
+            <button
+              type="button"
+              onClick={onReturnToWelcome}
+              className="text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--accent)] hover:underline"
+            >
+              Kirish ekraniga qaytish
+            </button>
+          </div>
         </form>
 
         {/* 2. Theme Switcher (Light / Dark / Night) */}

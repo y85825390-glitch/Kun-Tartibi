@@ -26,6 +26,25 @@ export function createDefaultProfile(uid = 'local-user', displayName = 'Foydalan
   };
 }
 
+export function validateDisplayName(raw: string): {
+  valid: boolean;
+  cleaned: string;
+  error?: string;
+} {
+  const cleaned = raw.replace(/\s+/g, ' ').trim().slice(0, 80);
+  if (!cleaned) {
+    return { valid: false, cleaned: '', error: "Iltimos, davom etish uchun ismingizni kiriting." };
+  }
+  if (cleaned.length < 2) {
+    return {
+      valid: false,
+      cleaned,
+      error: "Ism kamida 2 ta harfdan iborat bo'lishi kerak.",
+    };
+  }
+  return { valid: true, cleaned };
+}
+
 export function getTodayDateKey(now: Date = new Date()): string {
   const year = now.getFullYear();
   const month = String(now.getMonth() + 1).padStart(2, '0');

@@ -10,6 +10,7 @@ import {
   formatMinutesAsHours,
   hashPassword,
   sanitizeDailyLogForStorage,
+  validateDisplayName,
 } from './trackerLogic';
 import { calculatePrayerTimes, getNextPrayerInfo } from './prayerTimes';
 import { DEFAULT_WEEKLY_SCHEDULE } from '../data/defaultSchedule';
@@ -135,4 +136,13 @@ test('DEFAULT_WEEKLY_SCHEDULE matches 8 slots and Juma 5-dars is empty', () => {
   assert.equal(DEFAULT_WEEKLY_SCHEDULE[0].days.dushanba?.teacher, 'Muxlisa Karimova');
   assert.equal(DEFAULT_WEEKLY_SCHEDULE[4].days.juma, null);
   assert.equal(DEFAULT_WEEKLY_SCHEDULE[7].days.juma?.subject, 'Matematika');
+});
+
+test('validateDisplayName enforces required name with at least 2 characters', () => {
+  assert.equal(validateDisplayName('').valid, false);
+  assert.equal(validateDisplayName('   ').valid, false);
+  assert.equal(validateDisplayName('A').valid, false);
+  const res = validateDisplayName('  Abdulloh   Karimov  ');
+  assert.equal(res.valid, true);
+  assert.equal(res.cleaned, 'Abdulloh Karimov');
 });
