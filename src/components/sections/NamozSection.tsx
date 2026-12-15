@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Check, Clock, MapPin, Minus, Plus, SlidersHorizontal, Sun } from 'lucide-react';
+import { Bell, Check, Clock, MapPin, Minus, Plus, SlidersHorizontal, Sun } from 'lucide-react';
 import type { NamozLog, SectionStat } from '../../types/tracker';
 import {
   getNextPrayerInfo,
@@ -15,6 +15,9 @@ interface NamozSectionProps {
   cityId: string;
   asrSchool: AsrSchool;
   customOverrides: Partial<DailyPrayerTimes>;
+  notificationsEnabled: boolean;
+  onEnableNotifications: () => Promise<void>;
+  onTestPrayerNotification: () => void;
   onChangeCity: (cityId: string) => void;
   onChangeSchool: (school: AsrSchool) => void;
   onChangeOverrides: (next: Partial<DailyPrayerTimes>) => void;
@@ -41,6 +44,9 @@ export function NamozSection({
   cityId,
   asrSchool,
   customOverrides,
+  notificationsEnabled,
+  onEnableNotifications,
+  onTestPrayerNotification,
   onChangeCity,
   onChangeSchool,
   onChangeOverrides,
@@ -251,6 +257,36 @@ export function NamozSection({
             </div>
           </div>
         )}
+
+        {/* Automatic Prayer Notification Bar */}
+        <div className="pt-3 border-t border-[var(--border-highlight)] flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div className="flex items-center gap-2 text-[var(--text-secondary)]">
+            <Bell className="w-4 h-4 text-[var(--accent)] shrink-0" aria-hidden="true" />
+            <span>
+              {notificationsEnabled
+                ? "Avtomatik namoz vaqti bildirishnomalari yoqilgan — vaqt kirishi bilan xabar beriladi."
+                : "Namoz vaqti kirganda avtomatik bildirishnoma olish uchun ruxsat bering (ilova ichida doim faol)."}
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            {!notificationsEnabled && (
+              <button
+                type="button"
+                onClick={onEnableNotifications}
+                className="px-3 py-1.5 rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] font-semibold hover:bg-[var(--accent-hover)] transition-colors"
+              >
+                Bildirishnomani yoqish
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onTestPrayerNotification}
+              className="px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] font-medium hover:border-[var(--accent)] transition-colors"
+            >
+              Sinov xabari
+            </button>
+          </div>
+        </div>
       </div>
 
       {/* 5 Daily Prayers Checkboxes with Exact Times */}

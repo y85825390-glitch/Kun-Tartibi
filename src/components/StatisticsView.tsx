@@ -1,9 +1,16 @@
 import { BarChart3 } from 'lucide-react';
 import type { DailyLog, DailySummaryStats, NavViewId, UserGoals } from '../types/tracker';
-import { calculateDailyStats, formatUzbekDate, getLastNDaysKeys } from '../utils/trackerLogic';
+import {
+  calculateDailyStats,
+  calculateVisibleOverallPercent,
+  formatUzbekDate,
+  getLastNDaysKeys,
+  GUEST_ALLOWED_SECTIONS,
+} from '../utils/trackerLogic';
 
 interface StatisticsViewProps {
   selectedDateKey: string;
+  isGuest?: boolean;
   currentStats: DailySummaryStats;
   allLogs: Record<string, DailyLog>;
   goals: UserGoals;
@@ -12,6 +19,7 @@ interface StatisticsViewProps {
 
 export function StatisticsView({
   selectedDateKey,
+  isGuest = false,
   currentStats,
   allLogs,
   goals,
@@ -27,20 +35,34 @@ export function StatisticsView({
       label: info.shortWeekday,
       dayMonth: info.dayMonth,
       isToday: info.isToday,
-      percent: st?.overallPercent ?? 0,
-      namoz: st?.sections.namoz.summary ?? '0/5',
+      percent: st ? calculateVisibleOverallPercent(st, isGuest).overallPercent : 0,
+      namozCount: log
+        ? [
+            log.namoz.bomdod,
+            log.namoz.peshin,
+            log.namoz.asr,
+            log.namoz.shom,
+            log.namoz.xufton,
+          ].filter(Boolean).length
+        : 0,
       quron: log?.quron.minutes ?? 0,
       kitob: log?.kitob.pagesRead ?? 0,
       sport: log?.sportlar.minutes ?? 0,
     };
   });
 
+  const visibleSummary = calculateVisibleOverallPercent(currentStats, isGuest);
   const avgWeeklyPercent = Math.round(
     weeklyData.reduce((acc, d) => acc + d.percent, 0) / weeklyData.length,
   );
+  const totalNamozFards = weeklyData.reduce((acc, d) => acc + d.namozCount, 0);
   const totalQuronMins = weeklyData.reduce((acc, d) => acc + d.quron, 0);
   const totalKitobPages = weeklyData.reduce((acc, d) => acc + d.kitob, 0);
   const totalSportMins = weeklyData.reduce((acc, d) => acc + d.sport, 0);
+
+  const tableSections = isGuest
+    ? GUEST_ALLOWED_SECTIONS.map((k) => currentStats.sections[k])
+    : Object.values(currentStats.sections);
 
   return (
     <div className="space-y-6">
@@ -54,32 +76,43 @@ export function StatisticsView({
               Kunlik va haftalik statistika
             </h1>
             <p className="text-sm text-[var(--text-muted)]">
-              Tanlangan sana: {selectedDateKey} · Umumiy intizom: {currentStats.overallPercent}%
+              Tanlangan sana: {selectedDateKey} · Umumiy intizom: {visibleSummary.overallPercent}%
             </p>
           </div>
         </div>
       </div>
 
-      {/* 4 Weekly KPI Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+      {/* Weekly KPI Cards */}
+      <div className={`grid grid-cols-2 ${isGuest ? 'lg:grid-cols-3' : 'lg:grid-cols-4'} gap-4`}>
         <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
           <div className="text-xs text-[var(--text-muted)]">7 kunlik o'rtacha</div>
           <div className="text-2xl font-bold font-mono tabular-nums text-[var(--accent)] mt-1">
             {avgWeeklyPercent}%
           </div>
         </div>
-        <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
-          <div className="text-xs text-[var(--text-muted)]">Haftalik Qur'on</div>
-          <div className="text-2xl font-bold font-mono tabular-nums text-[var(--text-primary)] mt-1">
-            {totalQuronMins} daq
+        {isGuest ? (
+          <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
+            <div className="text-xs text-[var(--text-muted)]">Haftalik farz namozlari</div>
+            <div className="text-2xl font-bold font-mono tabular-nums text-[var(--text-primary)] mt-1">
+              {totalNamozFards} / 35
+            </div>
           </div>
-        </div>
-        <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
-          <div className="text-xs text-[var(--text-muted)]">Haftalik kitob</div>
-          <div className="text-2xl font-bold font-mono tabular-nums text-[var(--text-primary)] mt-1">
-            {totalKitobPages} sahifa
-          </div>
-        </div>
+        ) : (
+          <>
+            <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
+              <div className="text-xs text-[var(--text-muted)]">Haftalik Qur'on</div>
+              <div className="text-2xl font-bold font-mono tabular-nums text-[var(--text-primary)] mt-1">
+                {totalQuronMins} daq
+              </div>
+            </div>
+            <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
+              <div className="text-xs text-[var(--text-muted)]">Haftalik kitob</div>
+              <div className="text-2xl font-bold font-mono tabular-nums text-[var(--text-primary)] mt-1">
+                {totalKitobPages} sahifa
+              </div>
+            </div>
+          </>
+        )}
         <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
           <div className="text-xs text-[var(--text-muted)]">Haftalik sport</div>
           <div className="text-2xl font-bold font-mono tabular-nums text-[var(--text-primary)] mt-1">
@@ -116,11 +149,13 @@ export function StatisticsView({
         </div>
       </div>
 
-      {/* Detailed Table for All 9 Sections */}
+      {/* Detailed Table */}
       <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden">
         <div className="p-5 border-b border-[var(--border-subtle)]">
           <h2 className="text-base font-semibold text-[var(--text-primary)]">
-            Barcha 9 bo'lim bo'yicha bugungi hisobot
+            {isGuest
+              ? "Asosiy bo'limlar bo'yicha bugungi hisobot"
+              : "Barcha 9 bo'lim bo'yicha bugungi hisobot"}
           </h2>
         </div>
         <div className="overflow-x-auto">
@@ -134,7 +169,7 @@ export function StatisticsView({
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--border-subtle)] text-sm">
-              {Object.values(currentStats.sections).map((sec) => (
+              {tableSections.map((sec) => (
                 <tr key={sec.key} className="hover:bg-[var(--bg-canvas)] transition-colors">
                   <td className="py-3.5 px-5 font-medium text-[var(--text-primary)]">
                     <button

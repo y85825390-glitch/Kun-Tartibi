@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   BarChart3,
+  Bell,
   BookOpen,
   Bot,
   CalendarDays,
@@ -12,16 +13,21 @@ import {
   ListTodo,
   Lock,
   LogOut,
+  Menu,
   Moon,
   Settings,
+  ShieldCheck,
   Sparkles,
   Sun,
   Sunset,
   UserCheck,
+  X,
 } from 'lucide-react';
 import { AiAssistantView } from './components/AiAssistantView';
-import { LockScreen } from './components/LockScreen';
+import { AntiScreenshotGuard } from './components/AntiScreenshotGuard';
+import { clearLockAttemptState, LockScreen } from './components/LockScreen';
 import { OverviewDashboard } from './components/OverviewDashboard';
+import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { AmallarSection } from './components/sections/AmallarSection';
 import { DarsJadvaliSection } from './components/sections/DarsJadvaliSection';
 import { KitobSection } from './components/sections/KitobSection';
@@ -33,6 +39,7 @@ import { TahlilSection } from './components/sections/TahlilSection';
 import { UyquSection } from './components/sections/UyquSection';
 import { VazifalarSection } from './components/sections/VazifalarSection';
 import { SettingsView } from './components/SettingsView';
+import { SleepModeOverlay } from './components/SleepModeOverlay';
 import { StatisticsView } from './components/StatisticsView';
 import { WelcomeScreen } from './components/WelcomeScreen';
 import { DEFAULT_WEEKLY_SCHEDULE, type ScheduleSlot } from './data/defaultSchedule';
@@ -53,10 +60,17 @@ import {
   type DailyPrayerTimes,
 } from './utils/prayerTimes';
 import {
+  getSeasonalSleepSchedule,
+  getSeasonInfo,
+  isSleepModeWindow,
+  SLEEP_TEMP_ACCESS_MS,
+} from './utils/sleepMode';
+import {
   calculateDailyStats,
   createDefaultProfile,
   createEmptyDailyLog,
   getTodayDateKey,
+  isViewAllowedForMode,
   sanitizeDailyLogForStorage,
   sanitizeProfileForStorage,
 } from './utils/trackerLogic';
@@ -68,24 +82,26 @@ const LS_CITY_KEY = 'mizan_prayer_city_v1';
 const LS_SCHOOL_KEY = 'mizan_asr_school_v1';
 const LS_OVERRIDES_KEY = 'mizan_prayer_overrides_v1';
 const LS_ENTRY_MODE_KEY = 'mizan_entry_mode_v1';
+const LS_SIDEBAR_COLLAPSED_KEY = 'mizan_sidebar_collapsed_v1';
+const LS_SLEEP_OVERRIDE_UNTIL_KEY = 'mizan_sleep_override_until_v1';
 
 type EntryMode = 'named' | 'guest' | null;
 
-const NAV_SECTIONS: { id: NavViewId; label: string; icon: typeof Sun }[] = [
-  { id: 'overview', label: "Umumiy ko'rinish", icon: LayoutDashboard },
-  { id: 'jadval', label: 'Dars jadvali', icon: CalendarDays },
-  { id: 'namoz', label: '1. Namoz', icon: Sun },
-  { id: 'uyqu', label: '2. Uyqu', icon: Moon },
-  { id: 'amallar', label: '3. Amallar', icon: Sparkles },
-  { id: 'vazifalar', label: '4. Vazifalarim', icon: ListTodo },
-  { id: 'odamiylik', label: '5. Odamiylik', icon: HeartHandshake },
-  { id: 'kitob', label: "6. Kitob o'qish", icon: BookOpen },
-  { id: 'tahlil', label: "7. O'zini tahlil", icon: UserCheck },
-  { id: 'sportlar', label: '8. Sportlar', icon: Dumbbell },
-  { id: 'quron', label: "Qur'on vaqti", icon: Clock },
-  { id: 'statistika', label: 'Statistika', icon: BarChart3 },
-  { id: 'maslahatchi', label: 'AI Maslahatchi', icon: Bot },
-  { id: 'sozlamalar', label: 'Sozlamalar', icon: Settings },
+const NAV_SECTIONS: { id: NavViewId; label: string; shortLabel: string; icon: typeof Sun }[] = [
+  { id: 'overview', label: "Umumiy ko'rinish", shortLabel: 'Asosiy', icon: LayoutDashboard },
+  { id: 'jadval', label: 'Dars jadvali', shortLabel: 'Jadval', icon: CalendarDays },
+  { id: 'namoz', label: '1. Namoz', shortLabel: 'Namoz', icon: Sun },
+  { id: 'uyqu', label: '2. Uyqu', shortLabel: 'Uyqu', icon: Moon },
+  { id: 'amallar', label: '3. Amallar', shortLabel: 'Amallar', icon: Sparkles },
+  { id: 'vazifalar', label: '4. Vazifalarim', shortLabel: 'Vazifa', icon: ListTodo },
+  { id: 'odamiylik', label: '5. Odamiylik', shortLabel: 'Odob', icon: HeartHandshake },
+  { id: 'kitob', label: "6. Kitob o'qish", shortLabel: 'Kitob', icon: BookOpen },
+  { id: 'tahlil', label: "7. O'zini tahlil", shortLabel: 'Tahlil', icon: UserCheck },
+  { id: 'sportlar', label: '8. Sportlar', shortLabel: 'Sport', icon: Dumbbell },
+  { id: 'quron', label: "Qur'on vaqti", shortLabel: "Qur'on", icon: Clock },
+  { id: 'statistika', label: 'Statistika', shortLabel: 'Stat', icon: BarChart3 },
+  { id: 'maslahatchi', label: 'AI Maslahatchi', shortLabel: 'AI', icon: Bot },
+  { id: 'sozlamalar', label: 'Sozlamalar', shortLabel: 'Sozlama', icon: Settings },
 ];
 
 function loadInitialProfile(): UserProfile {
@@ -157,7 +173,7 @@ function loadInitialEntryMode(): EntryMode {
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
       if (params.get('autostart') === '1') {
-        return 'guest';
+        return 'named';
       }
     }
     const saved = localStorage.getItem(LS_ENTRY_MODE_KEY);
@@ -168,6 +184,31 @@ function loadInitialEntryMode(): EntryMode {
     // ignore storage errors
   }
   return null;
+}
+
+function loadInitialSidebarCollapsed(): boolean {
+  try {
+    return localStorage.getItem(LS_SIDEBAR_COLLAPSED_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function loadInitialSleepOverrideUntil(): number {
+  try {
+    const raw = Number(localStorage.getItem(LS_SLEEP_OVERRIDE_UNTIL_KEY) || 0);
+    return Number.isFinite(raw) ? raw : 0;
+  } catch {
+    return 0;
+  }
+}
+
+interface AlertBanner {
+  id: string;
+  type: 'prayer' | 'sleep';
+  title: string;
+  body: string;
+  prayerKey?: 'bomdod' | 'peshin' | 'asr' | 'shom' | 'xufton';
 }
 
 export default function App() {
@@ -187,11 +228,26 @@ export default function App() {
   );
   const [selectedDateKey, setSelectedDateKey] = useState<string>(() => getTodayDateKey());
   const [activeView, setActiveView] = useState<NavViewId>('overview');
+  const [draftAiPrompt, setDraftAiPrompt] = useState<string | null>(null);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() =>
+    loadInitialSidebarCollapsed(),
+  );
 
   const [isUnlocked, setIsUnlocked] = useState<boolean>(() => {
     const initial = loadInitialProfile();
     return !initial.lockEnabled;
   });
+
+  // Sleep Mode & Notifications
+  const [nowTick, setNowTick] = useState<number>(() => Date.now());
+  const [sleepOverrideUntil, setSleepOverrideUntil] = useState<number>(() =>
+    loadInitialSleepOverrideUntil(),
+  );
+  const [previewSleepMode, setPreviewSleepMode] = useState(false);
+  const [alertBanner, setAlertBanner] = useState<AlertBanner | null>(null);
+  const [notifPermission, setNotifPermission] = useState<NotificationPermission>(() =>
+    typeof Notification !== 'undefined' ? Notification.permission : 'default',
+  );
 
   const [cloudUser, setCloudUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
@@ -199,6 +255,16 @@ export default function App() {
 
   const profileSyncTimer = useRef<number | null>(null);
   const logSyncTimers = useRef<Record<string, number>>({});
+
+  const isGuest = entryMode === 'guest';
+  const strictPrivacy = profile.strictPrivacy !== false;
+
+  // Enforce guest view restrictions immediately if activeView is disallowed
+  useEffect(() => {
+    if (isGuest && !isViewAllowedForMode(activeView, true)) {
+      setActiveView('overview');
+    }
+  }, [isGuest, activeView]);
 
   // Apply theme class to document.documentElement
   useEffect(() => {
@@ -210,6 +276,27 @@ export default function App() {
       root.classList.add('night');
     }
   }, [profile.theme]);
+
+  // Persist sidebar & sleep override state locally
+  useEffect(() => {
+    try {
+      localStorage.setItem(LS_SIDEBAR_COLLAPSED_KEY, sidebarCollapsed ? '1' : '0');
+    } catch {
+      // ignore
+    }
+  }, [sidebarCollapsed]);
+
+  useEffect(() => {
+    try {
+      if (sleepOverrideUntil > 0) {
+        localStorage.setItem(LS_SLEEP_OVERRIDE_UNTIL_KEY, String(sleepOverrideUntil));
+      } else {
+        localStorage.removeItem(LS_SLEEP_OVERRIDE_UNTIL_KEY);
+      }
+    } catch {
+      // ignore
+    }
+  }, [sleepOverrideUntil]);
 
   // Persist profile locally
   useEffect(() => {
@@ -260,8 +347,111 @@ export default function App() {
     }
   }, [entryMode]);
 
-  // Auth listener
+  // Prayer times for selected date & today's live notifications
+  const prayerTimes = useMemo(
+    () => calculatePrayerTimes(selectedDateKey, prayerCityId, asrSchool, customPrayerTimes),
+    [selectedDateKey, prayerCityId, asrSchool, customPrayerTimes],
+  );
+
+  const todayDateKey = getTodayDateKey(new Date(nowTick));
+  const todayPrayerTimes = useMemo(
+    () => calculatePrayerTimes(todayDateKey, prayerCityId, asrSchool, customPrayerTimes),
+    [todayDateKey, prayerCityId, asrSchool, customPrayerTimes],
+  );
+
+  const todaySleepWindow = useMemo(
+    () => isSleepModeWindow(new Date(nowTick), todayPrayerTimes),
+    [nowTick, todayPrayerTimes],
+  );
+
+  const todaySeasonInfo = useMemo(() => getSeasonInfo(todayDateKey), [todayDateKey]);
+
+  const sendDesktopNotification = useCallback((title: string, body: string) => {
+    if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+      try {
+        new Notification(title, {
+          body,
+          icon: '/pwa-192x192.png',
+        });
+      } catch {
+        // ignore Web Notification errors in restricted frames
+      }
+    }
+  }, []);
+
+  // Clock ticker (1s when temporary sleep override countdown is running, otherwise 15s)
+  const hasActiveSleepOverride = sleepOverrideUntil > nowTick;
   useEffect(() => {
+    const intervalMs = hasActiveSleepOverride ? 1000 : 15000;
+    const id = window.setInterval(() => {
+      setNowTick(Date.now());
+    }, intervalMs);
+    return () => window.clearInterval(id);
+  }, [hasActiveSleepOverride]);
+
+  // Automatic Prayer Time Notification & Bedtime Notification checks
+  useEffect(() => {
+    if (!entryMode || !isUnlocked) return;
+    const now = new Date(nowTick);
+    const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+
+    const prayers: {
+      key: 'bomdod' | 'peshin' | 'asr' | 'shom' | 'xufton';
+      label: string;
+      time: string;
+    }[] = [
+      { key: 'bomdod', label: 'Bomdod', time: todayPrayerTimes.bomdod },
+      { key: 'peshin', label: 'Peshin', time: todayPrayerTimes.peshin },
+      { key: 'asr', label: 'Asr', time: todayPrayerTimes.asr },
+      { key: 'shom', label: 'Shom', time: todayPrayerTimes.shom },
+      { key: 'xufton', label: 'Xufton', time: todayPrayerTimes.xufton },
+    ];
+
+    for (const p of prayers) {
+      if (p.time === hhmm) {
+        const markKey = `mizan_notified_${todayDateKey}_${p.key}`;
+        try {
+          if (!localStorage.getItem(markKey)) {
+            localStorage.setItem(markKey, '1');
+            const title = `Namoz vaqti kirdi: ${p.label} (${p.time})`;
+            const body = "Ishlaringizni bir oz chetga surib, namozingizni o'z vaqtida ado eting.";
+            setAlertBanner({ id: markKey, type: 'prayer', title, body, prayerKey: p.key });
+            sendDesktopNotification(title, body);
+          }
+        } catch {
+          // ignore
+        }
+      }
+    }
+
+    if (todaySleepWindow.inSleepWindow) {
+      const sleepMarkKey = `mizan_sleep_notified_${todayDateKey}`;
+      try {
+        if (!localStorage.getItem(sleepMarkKey)) {
+          localStorage.setItem(sleepMarkKey, '1');
+          const title = `Uxlash vaqti bo'ldi (${todaySleepWindow.bedTriggerTime})`;
+          const body = `${todaySeasonInfo.label}: Xuftondan (${todayPrayerTimes.xufton}) 2 soat o'tdi. Ilova uyqu rejimiga o'tmoqda.`;
+          setAlertBanner({ id: sleepMarkKey, type: 'sleep', title, body });
+          sendDesktopNotification(title, body);
+        }
+      } catch {
+        // ignore
+      }
+    }
+  }, [
+    entryMode,
+    isUnlocked,
+    nowTick,
+    todayDateKey,
+    todayPrayerTimes,
+    todaySleepWindow,
+    todaySeasonInfo,
+    sendDesktopNotification,
+  ]);
+
+  // Auth listener (only syncs when strictPrivacy is explicitly disabled)
+  useEffect(() => {
+    if (strictPrivacy) return;
     const unsub = onAuthStateChanged(auth, async (user) => {
       setCloudUser(user);
       setAuthReady(true);
@@ -289,12 +479,12 @@ export default function App() {
     });
     return () => unsub();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [strictPrivacy]);
 
-  // Firestore real-time listeners (strictly gated on authReady && cloudUser?.uid)
-  const cloudUid = cloudUser?.uid ?? null;
+  // Firestore real-time listeners (strictly gated on !strictPrivacy && authReady && cloudUser?.uid)
+  const cloudUid = !strictPrivacy ? (cloudUser?.uid ?? null) : null;
   useEffect(() => {
-    if (!authReady || !cloudUid) return;
+    if (strictPrivacy || !authReady || !cloudUid) return;
     const unsubProfile = subscribeToCloudUserProfile(
       cloudUid,
       (remoteProfile) => {
@@ -313,11 +503,11 @@ export default function App() {
       unsubProfile();
       unsubLogs();
     };
-  }, [authReady, cloudUid]);
+  }, [strictPrivacy, authReady, cloudUid]);
 
   const scheduleCloudProfileSave = useCallback(
     (nextProfile: UserProfile) => {
-      if (!cloudUid) return;
+      if (strictPrivacy || !cloudUid) return;
       if (profileSyncTimer.current) {
         window.clearTimeout(profileSyncTimer.current);
       }
@@ -327,12 +517,12 @@ export default function App() {
         });
       }, 900);
     },
-    [cloudUid],
+    [strictPrivacy, cloudUid],
   );
 
   const scheduleCloudLogSave = useCallback(
     (nextLog: DailyLog) => {
-      if (!cloudUid) return;
+      if (strictPrivacy || !cloudUid) return;
       const key = nextLog.dateKey;
       if (logSyncTimers.current[key]) {
         window.clearTimeout(logSyncTimers.current[key]);
@@ -343,7 +533,7 @@ export default function App() {
         });
       }, 900);
     },
-    [cloudUid],
+    [strictPrivacy, cloudUid],
   );
 
   const handleUpdateProfile = (next: UserProfile) => {
@@ -358,44 +548,190 @@ export default function App() {
     scheduleCloudProfileSave(clean);
   };
 
-  const handleEnterWithName = (name: string) => {
+  const handleEnterWithName = (name: string, passwordHash?: string) => {
     const clean = sanitizeProfileForStorage(
-      { ...profile, displayName: name },
+      {
+        ...profile,
+        displayName: name,
+        ...(passwordHash ? { lockEnabled: true, lockHash: passwordHash } : {}),
+      },
       cloudUid || 'local-user',
     );
     setProfile(clean);
     setEntryMode('named');
+    setIsUnlocked(true);
     scheduleCloudProfileSave(clean);
   };
 
   const handleEnterAsGuest = () => {
     const clean = sanitizeProfileForStorage(
       { ...profile, displayName: 'Mehmon' },
-      cloudUid || 'local-user',
+      'local-user',
     );
     setProfile(clean);
     setEntryMode('guest');
+    setActiveView('overview');
   };
 
+  const handleClearAllLocalData = () => {
+    clearLockAttemptState();
+    try {
+      localStorage.removeItem(LS_PROFILE_KEY);
+      localStorage.removeItem(LS_LOGS_KEY);
+      localStorage.removeItem(LS_SCHEDULE_KEY);
+      localStorage.removeItem(LS_CITY_KEY);
+      localStorage.removeItem(LS_SCHOOL_KEY);
+      localStorage.removeItem(LS_OVERRIDES_KEY);
+      localStorage.removeItem(LS_ENTRY_MODE_KEY);
+      localStorage.removeItem(LS_SLEEP_OVERRIDE_UNTIL_KEY);
+      localStorage.removeItem('mizan_hifz_prefs_v1');
+      localStorage.removeItem('mizan_weekend_plans_v1');
+      localStorage.removeItem('mizan_home_guest_plans_v1');
+    } catch {
+      // ignore storage errors
+    }
+    setProfile(createDefaultProfile('local-user', 'Foydalanuvchi'));
+    setLogs({});
+    setSchedule(DEFAULT_WEEKLY_SCHEDULE);
+    setPrayerCityId('toshkent');
+    setAsrSchool('hanafi');
+    setCustomPrayerTimes({});
+    setSleepOverrideUntil(0);
+    setPreviewSleepMode(false);
+    setIsUnlocked(true);
+    setEntryMode(null);
+    setActiveView('overview');
+  };
+
+  const createSeasonalEmptyLog = useCallback(
+    (dateKey: string): DailyLog => {
+      const base = createEmptyDailyLog(dateKey, cloudUid || 'local-user');
+      const seasonal = getSeasonalSleepSchedule(dateKey, prayerTimes);
+      return {
+        ...base,
+        uyqu: {
+          ...base.uyqu,
+          bedTime: seasonal.bedTime,
+          wakeTime: seasonal.wakeTime,
+          durationMinutes: seasonal.durationMinutes,
+        },
+      };
+    },
+    [cloudUid, prayerTimes],
+  );
+
   const currentLog = useMemo(() => {
-    return (
-      logs[selectedDateKey] ||
-      createEmptyDailyLog(selectedDateKey, cloudUid || 'local-user')
-    );
-  }, [logs, selectedDateKey, cloudUid]);
+    return logs[selectedDateKey] ?? createSeasonalEmptyLog(selectedDateKey);
+  }, [logs, selectedDateKey, createSeasonalEmptyLog]);
 
   const updateCurrentLog = (updater: (prev: DailyLog) => DailyLog) => {
-    setLogs((prev) => {
-      const base =
-        prev[selectedDateKey] ||
-        createEmptyDailyLog(selectedDateKey, cloudUid || 'local-user');
-      const next = sanitizeDailyLogForStorage(updater(base), cloudUid || 'local-user');
-      scheduleCloudLogSave(next);
-      return {
-        ...prev,
-        [selectedDateKey]: next,
-      };
+    const existing = logs[selectedDateKey] ?? createSeasonalEmptyLog(selectedDateKey);
+    const updated = sanitizeDailyLogForStorage(updater(existing), cloudUid || 'local-user');
+    setLogs((prev) => ({
+      ...prev,
+      [selectedDateKey]: updated,
+    }));
+    scheduleCloudLogSave(updated);
+  };
+
+  const handleImportLogs = (
+    importedProfile: Partial<UserProfile>,
+    importedLogs: Record<string, DailyLog>,
+  ) => {
+    const uid = cloudUid || 'local-user';
+    const nextLogs: Record<string, DailyLog> = { ...logs };
+    for (const [k, v] of Object.entries(importedLogs)) {
+      const clean = sanitizeDailyLogForStorage(v, uid);
+      nextLogs[k] = clean;
+      scheduleCloudLogSave(clean);
+    }
+    setLogs(nextLogs);
+
+    if (importedProfile.displayName || importedProfile.goals || importedProfile.theme) {
+      const nextProf = sanitizeProfileForStorage(
+        {
+          ...profile,
+          ...importedProfile,
+          lockEnabled: profile.lockEnabled,
+          lockHash: profile.lockHash,
+        },
+        uid,
+      );
+      handleUpdateProfile(nextProf);
+    }
+  };
+
+  const handleEnableNotifications = async () => {
+    if (typeof Notification === 'undefined') {
+      setAlertBanner({
+        id: `n_${Date.now()}`,
+        type: 'prayer',
+        title: "Ilova ichidagi bildirishnomalar faol",
+        body: "Namoz vaqtlari kirganda yuqori panelda avtomatik eslatma ko'rsatiladi.",
+      });
+      return;
+    }
+    try {
+      const perm = await Notification.requestPermission();
+      setNotifPermission(perm);
+      if (perm === 'granted') {
+        sendDesktopNotification(
+          'Mizan bildirishnomalari yoqildi',
+          'Endi har bir namoz vaqti va uxlash soati avtomatik eslatiladi.',
+        );
+      }
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleTestPrayerNotification = () => {
+    const title = `Namoz vaqti eslatmasi · ${todayPrayerTimes.asr} (Asr)`;
+    const body = "Namoz vaqti kirganda sizga xuddi shunday avtomatik bildirishnoma yuboriladi.";
+    setAlertBanner({
+      id: `test_${Date.now()}`,
+      type: 'prayer',
+      title,
+      body,
+      prayerKey: 'asr',
     });
+    sendDesktopNotification(title, body);
+  };
+
+  const handleGoogleSignIn = async () => {
+    if (strictPrivacy) {
+      setSyncMessage("Bulut sinxronizatsiyasi uchun avval O'ta maxfiy rejimni o'chiring.");
+      return;
+    }
+    try {
+      setSyncMessage(null);
+      await signInWithGoogle();
+    } catch (err) {
+      setSyncMessage(err instanceof Error ? err.message : 'Google bilan kirishda xatolik');
+    }
+  };
+
+  const handleGoogleSignOut = async () => {
+    try {
+      await signOutUser();
+      setSyncMessage('Bulut hisobidan chiqildi. Lokal saqlash faol.');
+    } catch (err) {
+      setSyncMessage(err instanceof Error ? err.message : 'Chiqishda xatolik');
+    }
+  };
+
+  const handleForceCloudSync = async () => {
+    if (strictPrivacy || !cloudUid) return;
+    try {
+      await saveCloudUserProfile(cloudUid, profile);
+      const entries = Object.values(logs);
+      for (const item of entries) {
+        await saveCloudDailyLog(cloudUid, item);
+      }
+      setSyncMessage(`${entries.length} ta kunlik yozuv bulutga sinxronlandi.`);
+    } catch (err) {
+      setSyncMessage(err instanceof Error ? err.message : 'Sinxronizatsiyada xatolik');
+    }
   };
 
   const currentStats = useMemo(
@@ -403,74 +739,56 @@ export default function App() {
     [currentLog, profile.goals],
   );
 
-  const prayerTimes = useMemo(
-    () => calculatePrayerTimes(selectedDateKey, prayerCityId, asrSchool, customPrayerTimes),
-    [selectedDateKey, prayerCityId, asrSchool, customPrayerTimes],
-  );
-
   const cycleTheme = () => {
     const order: ThemeMode[] = ['light', 'dark', 'night'];
-    const next = order[(order.indexOf(profile.theme) + 1) % order.length];
+    const idx = order.indexOf(profile.theme);
+    const next = order[(idx + 1) % order.length];
     handleUpdateProfile({ ...profile, theme: next });
   };
 
-  const handleGoogleSignIn = async () => {
-    setSyncMessage(null);
-    try {
-      const cred = await signInWithGoogle();
-      if (cred.user) {
-        const uid = cred.user.uid;
-        await ensureCloudUserProfile(uid, sanitizeProfileForStorage(profile, uid));
-        const todayLog = logs[selectedDateKey];
-        if (todayLog) {
-          await saveCloudDailyLog(uid, todayLog);
-        }
-        setSyncMessage('Google hisobi muvaffaqiyatli ulandi va sinxronlashtirildi.');
-      }
-    } catch (err) {
-      setSyncMessage(err instanceof Error ? err.message : "Kirishda xatolik yuz berdi.");
-    }
-  };
+  const visibleNavSections = useMemo(
+    () => NAV_SECTIONS.filter((item) => isViewAllowedForMode(item.id, isGuest)),
+    [isGuest],
+  );
 
-  const handleGoogleSignOut = async () => {
-    await signOutUser();
-    setSyncMessage("Bulut hisobidan chiqildi. Ma'lumotlar qurilmada saqlanmoqda.");
-  };
+  const visibleTopLinks: { id: NavViewId; label: string }[] = useMemo(
+    () =>
+      isGuest
+        ? [
+            { id: 'overview', label: 'Asosiy' },
+            { id: 'statistika', label: 'Statistika' },
+            { id: 'maslahatchi', label: 'AI Maslahatchi' },
+            { id: 'sozlamalar', label: 'Sozlamalar' },
+          ]
+        : [
+            { id: 'overview', label: 'Asosiy' },
+            { id: 'jadval', label: 'Dars jadvali' },
+            { id: 'quron', label: "Qur'on vaqti" },
+            { id: 'statistika', label: 'Statistika' },
+            { id: 'maslahatchi', label: 'AI Maslahatchi' },
+            { id: 'sozlamalar', label: 'Sozlamalar' },
+          ],
+    [isGuest],
+  );
 
-  const handleForceCloudSync = async () => {
-    if (!cloudUid) return;
-    setSyncMessage('Sinxronlanmoqda...');
-    try {
-      await saveCloudUserProfile(cloudUid, profile);
-      const keys = Object.keys(logs).slice(-7);
-      for (const k of keys) {
-        await saveCloudDailyLog(cloudUid, logs[k]);
-      }
-      setSyncMessage("Barcha ma'lumotlar bulutga muvaffaqiyatli saqlandi.");
-    } catch (err) {
-      setSyncMessage(err instanceof Error ? err.message : 'Sinxronizatsiya xatoligi');
-    }
-  };
-
-  const handleImportLogs = (
-    importedProfile: Partial<UserProfile>,
-    importedLogs: Record<string, DailyLog>,
-  ) => {
-    if (importedProfile.displayName || importedProfile.goals || importedProfile.theme) {
-      handleUpdateProfile({
-        ...profile,
-        ...importedProfile,
-        goals: { ...profile.goals, ...(importedProfile.goals || {}) },
-      });
-    }
-    const merged: Record<string, DailyLog> = { ...logs };
-    for (const [k, v] of Object.entries(importedLogs)) {
-      if (/^\d{4}-\d{2}-\d{2}$/.test(k)) {
-        merged[k] = sanitizeDailyLogForStorage(v, cloudUid || 'local-user');
-      }
-    }
-    setLogs(merged);
-  };
+  const visibleMobileTabs: { id: NavViewId; label: string; icon: typeof Sun }[] = useMemo(
+    () =>
+      isGuest
+        ? [
+            { id: 'overview', label: 'Asosiy', icon: LayoutDashboard },
+            { id: 'namoz', label: 'Namoz', icon: Sun },
+            { id: 'maslahatchi', label: 'AI', icon: Bot },
+            { id: 'sozlamalar', label: 'Sozlama', icon: Settings },
+          ]
+        : [
+            { id: 'overview', label: 'Asosiy', icon: LayoutDashboard },
+            { id: 'namoz', label: 'Namoz', icon: Sun },
+            { id: 'quron', label: "Qur'on", icon: Clock },
+            { id: 'maslahatchi', label: 'AI', icon: Bot },
+            { id: 'sozlamalar', label: 'Sozlama', icon: Settings },
+          ],
+    [isGuest],
+  );
 
   if (profile.lockEnabled && !isUnlocked) {
     return (
@@ -478,6 +796,7 @@ export default function App() {
         displayName={profile.displayName}
         expectedHash={profile.lockHash}
         onUnlock={() => setIsUnlocked(true)}
+        onResetAllAndPassword={handleClearAllLocalData}
       />
     );
   }
@@ -486,11 +805,44 @@ export default function App() {
     return (
       <WelcomeScreen
         initialName={profile.displayName}
+        hasExistingLock={profile.lockEnabled}
         onEnterWithName={handleEnterWithName}
         onEnterAsGuest={handleEnterAsGuest}
       />
     );
   }
+
+  const sleepOverrideRemainingMs = Math.max(0, sleepOverrideUntil - nowTick);
+  const sleepLocked =
+    (previewSleepMode || todaySleepWindow.inSleepWindow) && sleepOverrideRemainingMs <= 0;
+
+  if (sleepLocked) {
+    return (
+      <SleepModeOverlay
+        displayName={profile.displayName}
+        seasonInfo={todaySeasonInfo}
+        xuftonTime={todayPrayerTimes.xufton}
+        bedTriggerTime={todaySleepWindow.bedTriggerTime}
+        onGrantTemporaryAccess={(reasonCategory) => {
+          setPreviewSleepMode(false);
+          const until = Date.now() + SLEEP_TEMP_ACCESS_MS;
+          setNowTick(Date.now());
+          setSleepOverrideUntil(until);
+          if (reasonCategory === 'ai') setActiveView('maslahatchi');
+          else if (reasonCategory === 'password') setActiveView('sozlamalar');
+          else if (reasonCategory === 'deed') setActiveView('namoz');
+        }}
+      />
+    );
+  }
+
+  const sleepOverrideRemainingSec = Math.ceil(sleepOverrideRemainingMs / 1000);
+  const sleepOverrideBadge =
+    sleepOverrideRemainingMs > 0
+      ? `${String(Math.floor(sleepOverrideRemainingSec / 60)).padStart(2, '0')}:${String(
+          sleepOverrideRemainingSec % 60,
+        ).padStart(2, '0')}`
+      : null;
 
   const ThemeIcon =
     profile.theme === 'dark' ? Moon : profile.theme === 'night' ? Sunset : Sun;
@@ -502,33 +854,38 @@ export default function App() {
         : "Yorug'";
 
   return (
-    <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] flex flex-col">
+    <div className="protect-no-select min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] flex flex-col">
+      <AntiScreenshotGuard active={Boolean(entryMode) && isUnlocked && !sleepLocked} />
+
       {/* 3-Zone Top Bar */}
-      <header className="sticky top-0 z-30 h-14 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 backdrop-blur-md px-4 lg:px-8 flex items-center justify-between gap-8">
-        {/* Zone 1: Single-line Wordmark */}
-        <button
-          type="button"
-          onClick={() => setActiveView('overview')}
-          className="text-lg font-display font-bold tracking-tight text-[var(--text-primary)] whitespace-nowrap shrink-0 hover:text-[var(--accent)] transition-colors"
-        >
-          Mizan
-        </button>
+      <header className="sticky top-0 z-30 h-14 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 backdrop-blur-md px-4 lg:px-6 flex items-center justify-between gap-4">
+        {/* Zone 1: YouTube-style Sidebar Toggle + Wordmark */}
+        <div className="flex items-center gap-2.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => setSidebarCollapsed((v) => !v)}
+            aria-label={sidebarCollapsed ? 'Yon menyuni kengaytirish' : 'Yon menyuni qisqartirish'}
+            aria-expanded={!sidebarCollapsed}
+            title={sidebarCollapsed ? 'Menyuni kengaytirish' : 'Menyuni qisqartirish'}
+            className="hidden lg:inline-flex items-center justify-center w-9 h-9 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-primary)] hover:border-[var(--accent)] transition-colors"
+          >
+            <Menu className="w-4 h-4" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveView('overview')}
+            className="text-lg font-display font-bold tracking-tight text-[var(--text-primary)] whitespace-nowrap shrink-0 hover:text-[var(--accent)] transition-colors"
+          >
+            Mizan
+          </button>
+        </div>
 
         {/* Zone 2: Single-line Nav Links */}
         <nav
           aria-label="Asosiy navigatsiya"
           className="hidden md:flex items-center gap-4 lg:gap-6 text-sm font-medium text-[var(--text-secondary)]"
         >
-          {(
-            [
-              { id: 'overview', label: 'Asosiy' },
-              { id: 'jadval', label: 'Dars jadvali' },
-              { id: 'quron', label: "Qur'on vaqti" },
-              { id: 'statistika', label: 'Statistika' },
-              { id: 'maslahatchi', label: 'AI Maslahatchi' },
-              { id: 'sozlamalar', label: 'Sozlamalar' },
-            ] as { id: NavViewId; label: string }[]
-          ).map((link) => (
+          {visibleTopLinks.map((link) => (
             <button
               key={link.id}
               type="button"
@@ -544,8 +901,18 @@ export default function App() {
           ))}
         </nav>
 
-        {/* Zone 3: Single Primary Action */}
+        {/* Zone 3: Sleep Timer, Install & Theme Actions */}
         <div className="flex items-center gap-2 shrink-0">
+          {sleepOverrideBadge && (
+            <span
+              title="Uyqu rejimigacha qolgan vaqt"
+              className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-mono font-semibold bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-300 dark:border-amber-800"
+            >
+              <Moon className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>{sleepOverrideBadge}</span>
+            </span>
+          )}
+          <PWAInstallButton variant="header" />
           <button
             type="button"
             onClick={cycleTheme}
@@ -558,34 +925,105 @@ export default function App() {
         </div>
       </header>
 
+      {/* Live Prayer / Sleep Notification Banner */}
+      {alertBanner && (
+        <div
+          role="status"
+          className="border-b border-[var(--border-highlight)] bg-[var(--bg-highlight)] px-4 lg:px-8 py-3 flex flex-wrap items-center justify-between gap-3"
+        >
+          <div className="flex items-center gap-3">
+            <Bell className="w-4 h-4 text-[var(--accent-text)] shrink-0" aria-hidden="true" />
+            <div className="text-xs">
+              <span className="font-bold text-[var(--accent-text)]">{alertBanner.title}</span>
+              <span className="text-[var(--text-secondary)] ml-2">{alertBanner.body}</span>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            {alertBanner.prayerKey && (
+              <button
+                type="button"
+                onClick={() => {
+                  const pKey = alertBanner.prayerKey!;
+                  updateCurrentLog((prev) => ({
+                    ...prev,
+                    namoz: { ...prev.namoz, [pKey]: true },
+                  }));
+                  setAlertBanner(null);
+                  setActiveView('namoz');
+                }}
+                className="px-3 py-1 rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-semibold hover:bg-[var(--accent-hover)]"
+              >
+                O'qildi deb belgilash
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setAlertBanner(null)}
+              aria-label="Bildirishnomani yopish"
+              className="w-7 h-7 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] flex items-center justify-center text-[var(--text-secondary)]"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Main Workspace Container */}
       <div className="flex-1 max-w-[1440px] w-full mx-auto flex flex-col lg:flex-row">
-        {/* Desktop Sidebar */}
-        <aside className="hidden lg:flex lg:flex-col lg:w-64 xl:w-72 shrink-0 border-r border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 justify-between gap-4">
+        {/* YouTube-style Expandable / Collapsible Desktop Sidebar */}
+        <aside
+          className={`hidden lg:flex lg:flex-col shrink-0 border-r border-[var(--border-subtle)] bg-[var(--bg-surface)] justify-between gap-4 transition-all duration-200 ${
+            sidebarCollapsed ? 'lg:w-[88px] p-2.5' : 'lg:w-64 xl:w-72 p-4'
+          }`}
+        >
           <div className="space-y-4">
-            {/* Date Picker */}
-            <div className="space-y-1.5 px-1">
-              <label className="block text-xs font-medium text-[var(--text-muted)]">
-                Tanlangan kun
-                <input
-                  type="date"
-                  value={selectedDateKey}
-                  onChange={(e) => {
-                    if (e.target.value) setSelectedDateKey(e.target.value);
-                  }}
-                  className="mt-1 w-full px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-xs font-mono tabular-nums text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
-                />
-              </label>
-            </div>
+            {/* Date Picker (Hidden when collapsed into mini rail) */}
+            {!sidebarCollapsed && (
+              <div className="space-y-1.5 px-1">
+                <label className="block text-xs font-medium text-[var(--text-muted)]">
+                  Tanlangan kun
+                  <input
+                    type="date"
+                    value={selectedDateKey}
+                    onChange={(e) => {
+                      if (e.target.value) setSelectedDateKey(e.target.value);
+                    }}
+                    className="mt-1 w-full px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-xs font-mono tabular-nums text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+                  />
+                </label>
+              </div>
+            )}
 
             <nav aria-label="Bo'limlar" className="space-y-1">
-              {NAV_SECTIONS.map((item) => {
+              {visibleNavSections.map((item) => {
                 const Icon = item.icon;
                 const active = activeView === item.id;
                 const secStat =
                   item.id in currentStats.sections
                     ? currentStats.sections[item.id as keyof typeof currentStats.sections]
                     : null;
+
+                if (sidebarCollapsed) {
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      title={item.label}
+                      aria-label={item.label}
+                      onClick={() => setActiveView(item.id)}
+                      className={`w-full flex flex-col items-center justify-center gap-1 py-2.5 px-1 rounded-xl transition-colors ${
+                        active
+                          ? 'bg-[var(--bg-highlight)] text-[var(--accent-text)] font-semibold'
+                          : 'text-[var(--text-secondary)] hover:bg-[var(--bg-canvas)] hover:text-[var(--text-primary)]'
+                      }`}
+                    >
+                      <Icon className="w-5 h-5 shrink-0" aria-hidden="true" />
+                      <span className="text-[10px] leading-tight truncate max-w-full">
+                        {item.shortLabel}
+                      </span>
+                    </button>
+                  );
+                }
 
                 return (
                   <button
@@ -615,30 +1053,46 @@ export default function App() {
 
           {/* User Quick Footer in Sidebar */}
           <div className="pt-4 border-t border-[var(--border-subtle)] space-y-2.5">
-            <div className="flex items-center justify-between gap-2 px-2">
-              <div className="min-w-0">
-                <div className="text-xs font-semibold text-[var(--text-primary)] truncate">
-                  {profile.displayName}
+            <div
+              className={`flex items-center ${
+                sidebarCollapsed ? 'flex-col gap-2' : 'justify-between gap-2 px-2'
+              }`}
+            >
+              {!sidebarCollapsed && (
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-[var(--text-primary)] truncate">
+                    {profile.displayName}
+                  </div>
+                  <div className="flex items-center gap-1 text-[11px] text-[var(--text-muted)] truncate">
+                    <ShieldCheck className="w-3 h-3 text-[var(--accent)] shrink-0" aria-hidden="true" />
+                    <span className="truncate">
+                      {strictPrivacy
+                        ? isGuest
+                          ? 'Mehmon · Maxfiy lokal'
+                          : 'Oʻta maxfiy lokal'
+                        : cloudUser
+                          ? 'Bulut bilan sinxron'
+                          : 'Lokal saqlash'}
+                    </span>
+                  </div>
                 </div>
-                <div className="text-[11px] text-[var(--text-muted)] truncate">
-                  {cloudUser
-                    ? 'Bulut bilan sinxron'
-                    : entryMode === 'guest'
-                      ? 'Mehmon rejimi'
-                      : 'Lokal saqlash'}
-                </div>
-              </div>
-              <div className="flex items-center gap-1.5 shrink-0">
-                {profile.lockEnabled && (
-                  <button
-                    type="button"
-                    onClick={() => setIsUnlocked(false)}
-                    aria-label="Ilovani qulflash"
-                    className="w-9 h-9 rounded-lg border border-[var(--border-subtle)] flex items-center justify-center hover:border-[var(--accent)]"
-                  >
-                    <Lock className="w-4 h-4" />
-                  </button>
-                )}
+              )}
+              <div className={`flex items-center gap-1.5 shrink-0 ${sidebarCollapsed ? 'flex-col' : ''}`}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (profile.lockEnabled) {
+                      setIsUnlocked(false);
+                    } else {
+                      setActiveView('sozlamalar');
+                    }
+                  }}
+                  aria-label={profile.lockEnabled ? 'Ilovani qulflash' : "Parol qo'yish"}
+                  title={profile.lockEnabled ? 'Ilovani qulflash' : "Parol qo'yish"}
+                  className="w-9 h-9 rounded-lg border border-[var(--border-subtle)] flex items-center justify-center hover:border-[var(--accent)]"
+                >
+                  <Lock className="w-4 h-4" />
+                </button>
                 <button
                   type="button"
                   onClick={() => setEntryMode(null)}
@@ -655,7 +1109,7 @@ export default function App() {
 
         {/* Mobile Section Scroller */}
         <div className="lg:hidden border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 overflow-x-auto flex items-center gap-1.5">
-          {NAV_SECTIONS.map((item) => {
+          {visibleNavSections.map((item) => {
             const active = activeView === item.id;
             return (
               <button
@@ -679,6 +1133,7 @@ export default function App() {
           {activeView === 'overview' && (
             <OverviewDashboard
               displayName={profile.displayName}
+              isGuest={isGuest}
               selectedDateKey={selectedDateKey}
               onSelectDateKey={setSelectedDateKey}
               currentLog={currentLog}
@@ -689,10 +1144,11 @@ export default function App() {
               cityId={prayerCityId}
               schedule={schedule}
               onNavigate={setActiveView}
+              onRequestNamedEntry={() => setEntryMode(null)}
             />
           )}
 
-          {activeView === 'jadval' && (
+          {activeView === 'jadval' && !isGuest && (
             <DarsJadvaliSection
               schedule={schedule}
               selectedDateKey={selectedDateKey}
@@ -709,6 +1165,9 @@ export default function App() {
               cityId={prayerCityId}
               asrSchool={asrSchool}
               customOverrides={customPrayerTimes}
+              notificationsEnabled={notifPermission === 'granted'}
+              onEnableNotifications={handleEnableNotifications}
+              onTestPrayerNotification={handleTestPrayerNotification}
               onChangeCity={setPrayerCityId}
               onChangeSchool={setAsrSchool}
               onChangeOverrides={setCustomPrayerTimes}
@@ -716,12 +1175,16 @@ export default function App() {
             />
           )}
 
-          {activeView === 'quron' && (
+          {activeView === 'quron' && !isGuest && (
             <QuronSection
               data={currentLog.quron}
               stat={currentStats.sections.quron}
               targetMinutes={profile.goals.quronMinutesTarget}
               onChange={(quron) => updateCurrentLog((prev) => ({ ...prev, quron }))}
+              onAskAiHifz={(prompt) => {
+                setDraftAiPrompt(prompt);
+                setActiveView('maslahatchi');
+              }}
             />
           )}
 
@@ -730,7 +1193,13 @@ export default function App() {
               data={currentLog.uyqu}
               stat={currentStats.sections.uyqu}
               targetHours={profile.goals.uyquHoursTarget}
+              selectedDateKey={selectedDateKey}
+              prayerTimes={prayerTimes}
               onChange={(uyqu) => updateCurrentLog((prev) => ({ ...prev, uyqu }))}
+              onPreviewSleepMode={() => {
+                setSleepOverrideUntil(0);
+                setPreviewSleepMode(true);
+              }}
             />
           )}
 
@@ -742,7 +1211,7 @@ export default function App() {
             />
           )}
 
-          {activeView === 'vazifalar' && (
+          {activeView === 'vazifalar' && !isGuest && (
             <VazifalarSection
               tasks={currentLog.vazifalar}
               stat={currentStats.sections.vazifalar}
@@ -750,7 +1219,7 @@ export default function App() {
             />
           )}
 
-          {activeView === 'odamiylik' && (
+          {activeView === 'odamiylik' && !isGuest && (
             <OdamiylikSection
               data={currentLog.odamiylik}
               stat={currentStats.sections.odamiylik}
@@ -758,7 +1227,7 @@ export default function App() {
             />
           )}
 
-          {activeView === 'kitob' && (
+          {activeView === 'kitob' && !isGuest && (
             <KitobSection
               data={currentLog.kitob}
               stat={currentStats.sections.kitob}
@@ -767,7 +1236,7 @@ export default function App() {
             />
           )}
 
-          {activeView === 'tahlil' && (
+          {activeView === 'tahlil' && !isGuest && (
             <TahlilSection
               data={currentLog.tahlil}
               stat={currentStats.sections.tahlil}
@@ -787,6 +1256,7 @@ export default function App() {
           {activeView === 'statistika' && (
             <StatisticsView
               selectedDateKey={selectedDateKey}
+              isGuest={isGuest}
               currentStats={currentStats}
               allLogs={logs}
               goals={profile.goals}
@@ -795,7 +1265,18 @@ export default function App() {
           )}
 
           {activeView === 'maslahatchi' && (
-            <AiAssistantView displayName={profile.displayName} stats={currentStats} />
+            <AiAssistantView
+              displayName={profile.displayName}
+              stats={currentStats}
+              allLogs={logs}
+              goals={profile.goals}
+              selectedDateKey={selectedDateKey}
+              prayerTimes={todayPrayerTimes}
+              seasonInfo={todaySeasonInfo}
+              isGuest={isGuest}
+              draftPrompt={draftAiPrompt}
+              onConsumeDraftPrompt={() => setDraftAiPrompt(null)}
+            />
           )}
 
           {activeView === 'sozlamalar' && (
@@ -804,11 +1285,12 @@ export default function App() {
               logs={logs}
               cloudUser={cloudUser}
               syncMessage={syncMessage}
-              isGuest={entryMode === 'guest'}
+              isGuest={isGuest}
               onUpdateProfile={handleUpdateProfile}
               onImportLogs={handleImportLogs}
               onLockNow={() => setIsUnlocked(false)}
               onReturnToWelcome={() => setEntryMode(null)}
+              onClearAllLocalData={handleClearAllLocalData}
               onGoogleSignIn={handleGoogleSignIn}
               onGoogleSignOut={handleGoogleSignOut}
               onForceCloudSync={handleForceCloudSync}
@@ -820,17 +1302,11 @@ export default function App() {
       {/* Mobile Bottom Tab Bar (Compact <= 60px) */}
       <nav
         aria-label="Mobil asosiy menyu"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-40 h-[60px] border-t border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 backdrop-blur-md grid grid-cols-5 items-center"
+        className={`md:hidden fixed bottom-0 left-0 right-0 z-40 h-[60px] border-t border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 backdrop-blur-md grid ${
+          visibleMobileTabs.length === 4 ? 'grid-cols-4' : 'grid-cols-5'
+        } items-center`}
       >
-        {(
-          [
-            { id: 'overview', label: 'Asosiy', icon: LayoutDashboard },
-            { id: 'namoz', label: 'Namoz', icon: Sun },
-            { id: 'quron', label: "Qur'on", icon: Clock },
-            { id: 'maslahatchi', label: 'AI', icon: Bot },
-            { id: 'sozlamalar', label: 'Sozlama', icon: Settings },
-          ] as const
-        ).map((tab) => {
+        {visibleMobileTabs.map((tab) => {
           const Icon = tab.icon;
           const active = activeView === tab.id;
           return (
@@ -848,6 +1324,8 @@ export default function App() {
           );
         })}
       </nav>
+
+      <OfflineIndicator />
     </div>
   );
 }

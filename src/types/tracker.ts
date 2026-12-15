@@ -33,6 +33,7 @@ export interface UserProfile {
   theme: ThemeMode;
   lockEnabled: boolean;
   lockHash: string;
+  strictPrivacy?: boolean;
   goals: UserGoals;
   createdAt?: unknown;
   updatedAt?: unknown;
@@ -83,6 +84,7 @@ export interface OdamiylikLog {
   helpOthers: boolean;
   gratitude: boolean;
   note: string;
+  sunnatsCompleted?: string[];
 }
 
 export interface KitobLog {

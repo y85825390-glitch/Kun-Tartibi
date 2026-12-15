@@ -1,17 +1,32 @@
-import { Moon } from 'lucide-react';
+import { Moon, Sparkles } from 'lucide-react';
 import type { SectionStat, UyquLog } from '../../types/tracker';
+import type { DailyPrayerTimes } from '../../utils/prayerTimes';
+import { getSeasonalSleepSchedule } from '../../utils/sleepMode';
 import { calculateSleepMinutes, formatMinutesAsHours } from '../../utils/trackerLogic';
 
 interface UyquSectionProps {
   data: UyquLog;
   stat: SectionStat;
   targetHours: number;
+  selectedDateKey: string;
+  prayerTimes: DailyPrayerTimes;
   onChange: (next: UyquLog) => void;
+  onPreviewSleepMode?: () => void;
 }
 
 const QUALITY_LABELS = ['Juda yomon', 'Past', "O'rtacha", 'Yaxshi', "A'lo"];
 
-export function UyquSection({ data, stat, targetHours, onChange }: UyquSectionProps) {
+export function UyquSection({
+  data,
+  stat,
+  targetHours,
+  selectedDateKey,
+  prayerTimes,
+  onChange,
+  onPreviewSleepMode,
+}: UyquSectionProps) {
+  const seasonal = getSeasonalSleepSchedule(selectedDateKey, prayerTimes);
+
   const handleTimeChange = (field: 'bedTime' | 'wakeTime', value: string) => {
     const nextBed = field === 'bedTime' ? value : data.bedTime;
     const nextWake = field === 'wakeTime' ? value : data.wakeTime;
@@ -33,22 +48,57 @@ export function UyquSection({ data, stat, targetHours, onChange }: UyquSectionPr
           <div>
             <h1 className="text-xl font-bold text-[var(--text-primary)]">2. Uyqu tartibi</h1>
             <p className="text-sm text-[var(--text-muted)]">
-              Maqsad: {targetHours} soat · Bugungi natija: {stat.summary} ({stat.percent}%)
+              {seasonal.season.label} · Xuftondan 2 soat keyin ({seasonal.bedTime}) · Bugun: {stat.summary} ({stat.percent}%)
             </p>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={() =>
-            onChange({
-              ...data,
-              durationMinutes: calculateSleepMinutes(data.bedTime, data.wakeTime),
-            })
-          }
-          className="px-4 py-2.5 rounded-xl text-sm font-medium bg-[var(--accent)] text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] transition-colors whitespace-nowrap shrink-0"
-        >
-          Uyqu vaqtini hisoblash
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5">
+          {onPreviewSleepMode && (
+            <button
+              type="button"
+              onClick={onPreviewSleepMode}
+              className="px-3.5 py-2.5 rounded-xl text-xs font-medium border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-primary)] hover:border-[var(--accent)] transition-colors whitespace-nowrap shrink-0"
+            >
+              Uyqu rejimini ko'rish
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() =>
+              onChange({
+                ...data,
+                bedTime: seasonal.bedTime,
+                wakeTime: seasonal.wakeTime,
+                durationMinutes: seasonal.durationMinutes,
+                quality: data.quality > 0 ? data.quality : 4,
+              })
+            }
+            className="px-4 py-2.5 rounded-xl text-sm font-medium bg-[var(--accent)] text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] transition-colors whitespace-nowrap shrink-0"
+          >
+            Mavsumiy normal holat ({seasonal.bedTime})
+          </button>
+        </div>
+      </div>
+
+      {/* Seasonal Sleep Recommendation Card */}
+      <div className="rounded-2xl border border-[var(--border-highlight)] bg-[var(--bg-highlight)] p-5 flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-start gap-3 max-w-2xl">
+          <Sparkles className="w-5 h-5 text-[var(--accent-text)] shrink-0 mt-0.5" aria-hidden="true" />
+          <div className="space-y-1">
+            <div className="text-sm font-semibold text-[var(--text-primary)]">
+              {seasonal.season.label} uyqu rejimi: Xufton ({seasonal.xuftonTime}) + 2 soat → {seasonal.bedTime}
+            </div>
+            <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+              {seasonal.season.sleepHint} Soat {seasonal.bedTime} bo'lganda ilova uxlash haqida bildirishnoma yuboradi va avtomatik uyqu rejimiga o'tadi.
+            </p>
+          </div>
+        </div>
+        <div className="text-right shrink-0">
+          <div className="text-xs text-[var(--text-muted)]">Maqsad</div>
+          <div className="text-lg font-bold font-mono tabular-nums text-[var(--accent-text)]">
+            {targetHours} soat
+          </div>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-5">

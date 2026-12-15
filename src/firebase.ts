@@ -35,8 +35,6 @@ export async function testConnection(): Promise<void> {
   }
 }
 
-testConnection();
-
 export async function signInWithGoogle() {
   return signInWithPopup(auth, googleProvider);
 }

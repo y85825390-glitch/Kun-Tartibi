@@ -8,6 +8,7 @@ import {
   Dumbbell,
   HeartHandshake,
   ListTodo,
+  Lock,
   Moon,
   Quote,
   RefreshCw,
@@ -29,10 +30,18 @@ import {
   UZBEK_CITIES,
   type DailyPrayerTimes,
 } from '../utils/prayerTimes';
-import { calculateDailyStats, formatUzbekDate, getLastNDaysKeys } from '../utils/trackerLogic';
+import {
+  calculateDailyStats,
+  calculateVisibleOverallPercent,
+  formatUzbekDate,
+  getLastNDaysKeys,
+  GUEST_ALLOWED_SECTIONS,
+} from '../utils/trackerLogic';
+import { RoutinesPlannerPanel } from './RoutinesPlannerPanel';
 
 interface OverviewDashboardProps {
   displayName: string;
+  isGuest: boolean;
   selectedDateKey: string;
   onSelectDateKey: (dateKey: string) => void;
   currentLog: DailyLog;
@@ -43,6 +52,7 @@ interface OverviewDashboardProps {
   cityId: string;
   schedule: ScheduleSlot[];
   onNavigate: (view: NavViewId) => void;
+  onRequestNamedEntry: () => void;
 }
 
 const SECTION_META: {
@@ -63,6 +73,7 @@ const SECTION_META: {
 
 export function OverviewDashboard({
   displayName,
+  isGuest,
   selectedDateKey,
   onSelectDateKey,
   allLogs,
@@ -72,6 +83,7 @@ export function OverviewDashboard({
   cityId,
   schedule,
   onNavigate,
+  onRequestNamedEntry,
 }: OverviewDashboardProps) {
   const [quoteIdx, setQuoteIdx] = useState(() => {
     const dayOfYear = Math.floor(Date.now() / 86400000);
@@ -84,10 +96,14 @@ export function OverviewDashboard({
   const nextPrayer = getNextPrayerInfo(prayerTimes);
   const activeCity = UZBEK_CITIES.find((c) => c.id === cityId) ?? UZBEK_CITIES[0];
 
-  // Determine today's weekday key for lesson preview
+  const visibleSummary = calculateVisibleOverallPercent(stats, isGuest);
+  const visibleSections = isGuest
+    ? SECTION_META.filter((m) => GUEST_ALLOWED_SECTIONS.includes(m.key))
+    : SECTION_META;
+
   const [sy, sm, sd] = selectedDateKey.split('-').map(Number);
   const selDateObj = new Date(sy || 2026, (sm || 12) - 1, sd || 14);
-  const dayNum = selDateObj.getDay(); // 1=Mon..5=Fri
+  const dayNum = selDateObj.getDay();
   const weekdayMatch = SCHEDULE_WEEKDAYS.find((w) => w.dayIndex === dayNum);
   const activeWeekdayKey: WeekdayKey = weekdayMatch?.key ?? 'dushanba';
   const todaysLessons = schedule
@@ -124,7 +140,9 @@ export function OverviewDashboard({
               Assalomu alaykum, {displayName}
             </h1>
             <p className="text-sm text-[var(--text-secondary)] max-w-xl">
-              Bugungi ibodat, dars jadvali, ilm, odamiylik va shaxsiy intizomingiz bir joyda jamlangan.
+              {isGuest
+                ? "Mehmon rejimida asosiy bo'limlar (Namoz, Uyqu, Amallar, Sportlar va AI) faol."
+                : "Bugungi ibodat, dars jadvali, ilm, odamiylik va shaxsiy intizomingiz bir joyda jamlangan."}
             </p>
           </div>
 
@@ -132,19 +150,21 @@ export function OverviewDashboard({
             <div>
               <div className="text-xs text-[var(--text-muted)]">Kunlik natija</div>
               <div className="text-2xl font-bold font-mono tabular-nums text-[var(--accent)] mt-0.5">
-                {stats.overallPercent}%
+                {visibleSummary.overallPercent}%
               </div>
             </div>
             <div>
               <div className="text-xs text-[var(--text-muted)]">Bajarilgan boʻlim</div>
               <div className="text-2xl font-bold font-mono tabular-nums text-[var(--text-primary)] mt-0.5">
-                {stats.completedSections}/9
+                {visibleSummary.completedSections}/{visibleSummary.totalSections}
               </div>
             </div>
             <div>
-              <div className="text-xs text-[var(--text-muted)]">Qur'on vaqti</div>
+              <div className="text-xs text-[var(--text-muted)]">
+                {isGuest ? 'Uyqu holati' : "Qur'on vaqti"}
+              </div>
               <div className="text-2xl font-bold font-mono tabular-nums text-[var(--text-primary)] mt-0.5">
-                {stats.sections.quron.summary}
+                {isGuest ? stats.sections.uyqu.summary : stats.sections.quron.summary}
               </div>
             </div>
           </div>
@@ -187,6 +207,32 @@ export function OverviewDashboard({
           </div>
         </div>
       </section>
+
+      {isGuest && (
+        <section className="rounded-2xl border border-[var(--border-highlight)] bg-[var(--bg-highlight)] p-5 flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-[var(--bg-surface)] text-[var(--accent-text)] flex items-center justify-center shrink-0">
+              <Lock className="w-5 h-5" aria-hidden="true" />
+            </div>
+            <div>
+              <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+                Mehmon rejimida cheklangan ko'rinish
+              </h2>
+              <p className="text-xs text-[var(--text-secondary)]">
+                Dars jadvali, Vazifalarim, Odamiylik, Kitob o'qish, O'zini tahlil qilish va Qur'on vaqti bo'limlari faqat ismingiz bilan kirganda ochiladi.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onRequestNamedEntry}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-semibold bg-[var(--accent)] text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] transition-colors whitespace-nowrap shrink-0"
+          >
+            <span>Ism bilan kirish</span>
+            <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+          </button>
+        </section>
+      )}
 
       {/* Prayer Times Strip */}
       <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-4">
@@ -244,52 +290,61 @@ export function OverviewDashboard({
         </div>
       </section>
 
-      {/* Today's Class Schedule Quick Preview */}
-      <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <CalendarDays className="w-4 h-4 text-[var(--accent)] shrink-0" aria-hidden="true" />
-            <div>
-              <h2 className="text-base font-semibold text-[var(--text-primary)]">
-                Bugungi dars jadvali ({weekdayMatch?.title ?? 'Dushanba'})
-              </h2>
-              <p className="text-xs text-[var(--text-muted)]">
-                {todaysLessons.length} ta dars rejalashtirilgan
-              </p>
+      {/* Today's Class Schedule Quick Preview (Named Mode Only) */}
+      {!isGuest && (
+        <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <CalendarDays className="w-4 h-4 text-[var(--accent)] shrink-0" aria-hidden="true" />
+              <div>
+                <h2 className="text-base font-semibold text-[var(--text-primary)]">
+                  Bugungi dars jadvali ({weekdayMatch?.title ?? 'Dushanba'})
+                </h2>
+                <p className="text-xs text-[var(--text-muted)]">
+                  {todaysLessons.length} ta dars rejalashtirilgan
+                </p>
+              </div>
             </div>
-          </div>
-          <button
-            type="button"
-            onClick={() => onNavigate('jadval')}
-            className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--accent)] hover:underline whitespace-nowrap shrink-0"
-          >
-            <span>To'liq haftalik jadval</span>
-            <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
-          </button>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-          {todaysLessons.map((item) => (
             <button
-              key={item.lessonNumber}
               type="button"
               onClick={() => onNavigate('jadval')}
-              className="text-left rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3.5 py-2.5 hover:border-[var(--accent)] transition-colors"
+              className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--accent)] hover:underline whitespace-nowrap shrink-0"
             >
-              <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-muted)] font-mono tabular-nums">
-                <span>{item.label}</span>
-                <span>{item.timeRange}</span>
-              </div>
-              <div className="text-sm font-semibold text-[var(--text-primary)] truncate mt-1">
-                {item.cell?.subject}
-              </div>
-              <div className="text-xs text-[var(--text-muted)] truncate">
-                {item.cell?.teacher}
-              </div>
+              <span>To'liq haftalik jadval</span>
+              <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
-          ))}
-        </div>
-      </section>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+            {todaysLessons.map((item) => (
+              <button
+                key={item.lessonNumber}
+                type="button"
+                onClick={() => onNavigate('jadval')}
+                className="text-left rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3.5 py-2.5 hover:border-[var(--accent)] transition-colors"
+              >
+                <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-muted)] font-mono tabular-nums">
+                  <span>{item.label}</span>
+                  <span>{item.timeRange}</span>
+                </div>
+                <div className="text-sm font-semibold text-[var(--text-primary)] truncate mt-1">
+                  {item.cell?.subject}
+                </div>
+                <div className="text-xs text-[var(--text-muted)] truncate">
+                  {item.cell?.teacher}
+                </div>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {!isGuest && (
+        <RoutinesPlannerPanel
+          selectedDateKey={selectedDateKey}
+          prayerTimes={prayerTimes}
+        />
+      )}
 
       {/* 5-Day Clean Schedule Strip */}
       <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-4">
@@ -317,7 +372,7 @@ export function OverviewDashboard({
             const dayLog = allLogs[dateKey];
             const dayStats = dayLog ? calculateDailyStats(dayLog, goals) : null;
             const isSelected = dateKey === selectedDateKey;
-            const pct = dayStats?.overallPercent ?? 0;
+            const pct = dayStats ? calculateVisibleOverallPercent(dayStats, isGuest).overallPercent : 0;
 
             return (
               <button
@@ -357,7 +412,11 @@ export function OverviewDashboard({
                     />
                   </div>
                   <div className="text-[11px] text-[var(--text-muted)] font-mono tabular-nums truncate">
-                    {dayStats ? `${dayStats.sections.namoz.summary} · ${dayStats.sections.quron.summary}` : "Ma'lumot yo'q"}
+                    {dayStats
+                      ? isGuest
+                        ? `${dayStats.sections.namoz.summary} · ${dayStats.sections.sportlar.summary}`
+                        : `${dayStats.sections.namoz.summary} · ${dayStats.sections.quron.summary}`
+                      : "Ma'lumot yo'q"}
                   </div>
                 </div>
               </button>
@@ -366,7 +425,7 @@ export function OverviewDashboard({
         </div>
       </section>
 
-      {/* All 9 Sections Daily Stats Cards */}
+      {/* Sections Daily Stats Cards */}
       <section className="space-y-3">
         <div className="flex items-center justify-between gap-4">
           <h2 className="text-lg font-semibold text-[var(--text-primary)]">
@@ -378,7 +437,7 @@ export function OverviewDashboard({
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
-          {SECTION_META.map((item) => {
+          {visibleSections.map((item) => {
             const Icon = item.icon;
             const sec = stats.sections[item.key];
 

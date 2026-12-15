@@ -1,6 +1,7 @@
 import type {
   DailyLog,
   DailySummaryStats,
+  NavViewId,
   SectionStat,
   TrackerSectionKey,
   UserGoals,
@@ -15,6 +16,42 @@ export const DEFAULT_GOALS: UserGoals = {
   sportMinutesTarget: 30,
 };
 
+export const GUEST_ALLOWED_SECTIONS: TrackerSectionKey[] = [
+  'namoz',
+  'uyqu',
+  'amallar',
+  'sportlar',
+];
+
+export const GUEST_RESTRICTED_VIEWS: NavViewId[] = [
+  'jadval',
+  'vazifalar',
+  'odamiylik',
+  'kitob',
+  'tahlil',
+  'quron',
+];
+
+export function isViewAllowedForMode(view: NavViewId, isGuest: boolean): boolean {
+  if (!isGuest) return true;
+  return !GUEST_RESTRICTED_VIEWS.includes(view);
+}
+
+export function calculateVisibleOverallPercent(
+  stats: DailySummaryStats,
+  isGuest: boolean,
+): { overallPercent: number; completedSections: number; totalSections: number } {
+  const visible = isGuest
+    ? GUEST_ALLOWED_SECTIONS.map((k) => stats.sections[k])
+    : Object.values(stats.sections);
+  const sum = visible.reduce((acc, s) => acc + s.percent, 0);
+  return {
+    overallPercent: Math.round(sum / Math.max(1, visible.length)),
+    completedSections: visible.filter((s) => s.completed).length,
+    totalSections: visible.length,
+  };
+}
+
 export function createDefaultProfile(uid = 'local-user', displayName = 'Foydalanuvchi'): UserProfile {
   return {
     uid,
@@ -22,6 +59,7 @@ export function createDefaultProfile(uid = 'local-user', displayName = 'Foydalan
     theme: 'light',
     lockEnabled: false,
     lockHash: '',
+    strictPrivacy: true,
     goals: { ...DEFAULT_GOALS },
   };
 }
@@ -122,9 +160,9 @@ export function createEmptyDailyLog(dateKey: string, ownerId = 'local-user'): Da
     },
     uyqu: {
       bedTime: '22:30',
-      wakeTime: '05:30',
-      durationMinutes: 0,
-      quality: 0,
+      wakeTime: '06:00',
+      durationMinutes: 450,
+      quality: 4,
       napMinutes: 0,
     },
     amallar: {
@@ -143,6 +181,7 @@ export function createEmptyDailyLog(dateKey: string, ownerId = 'local-user'): Da
       helpOthers: false,
       gratitude: false,
       note: '',
+      sunnatsCompleted: [],
     },
     kitob: {
       bookTitle: '',
@@ -412,6 +451,10 @@ export function sanitizeDailyLogForStorage(log: DailyLog, ownerId: string): Dail
       helpOthers: Boolean(log.odamiylik.helpOthers),
       gratitude: Boolean(log.odamiylik.gratitude),
       note: String(log.odamiylik.note || '').slice(0, 500),
+      sunnatsCompleted: (log.odamiylik.sunnatsCompleted || [])
+        .map((id) => String(id).trim().slice(0, 64))
+        .filter(Boolean)
+        .slice(0, 30),
     },
     kitob: {
       bookTitle: String(log.kitob.bookTitle || '').slice(0, 120),
@@ -452,6 +495,7 @@ export function sanitizeProfileForStorage(profile: UserProfile, uid: string): Us
     theme: profile.theme === 'dark' || profile.theme === 'night' ? profile.theme : 'light',
     lockEnabled: Boolean(profile.lockEnabled && profile.lockHash),
     lockHash: String(profile.lockHash || '').slice(0, 128),
+    strictPrivacy: profile.strictPrivacy !== false,
     goals: {
       namozTarget: clampInt(profile.goals?.namozTarget ?? 5, 1, 5),
       uyquHoursTarget: Math.min(12, Math.max(4, Number(profile.goals?.uyquHoursTarget ?? 7.5))),
@@ -549,3 +593,154 @@ export function exportToCsvString(
 
   return [header, ...rows].join('\n');
 }
+
+export const LOCK_MAX_ATTEMPTS = 5;
+export const LOCK_COOLDOWN_MS = 60_000;
+export const LOCK_RESET_CYCLE_THRESHOLD = 3;
+
+export function shouldShowPasswordReset(lockoutCycles: number): boolean {
+  return lockoutCycles > LOCK_RESET_CYCLE_THRESHOLD;
+}
+
+export interface ProgressTrendDay {
+  dateKey: string;
+  overallPercent: number;
+  mood: number;
+  bestDeed: string;
+  toImprove: string;
+  gratitudeNote: string;
+}
+
+export interface ProgressAndReflectionsAnalysis {
+  recentDays: ProgressTrendDay[];
+  isDeclining: boolean;
+  dropPoints: number;
+  latestPercent: number;
+  previousAvgPercent: number;
+  weakSections: { key: TrackerSectionKey; title: string; percent: number }[];
+  latestReflections: {
+    dateKey: string;
+    mood: number;
+    bestDeed: string;
+    toImprove: string;
+    gratitudeNote: string;
+  }[];
+  summaryForAi: string;
+}
+
+export function analyzeProgressAndReflections(
+  logs: Record<string, DailyLog>,
+  goals: UserGoals,
+  anchorDateKey: string,
+  isGuest = false,
+): ProgressAndReflectionsAnalysis {
+  const keys = Object.keys(logs)
+    .filter((k) => k <= anchorDateKey)
+    .sort()
+    .slice(-7);
+
+  const recentDays: ProgressTrendDay[] = keys.map((k) => {
+    const log = logs[k];
+    const st = calculateDailyStats(log, goals);
+    const vis = calculateVisibleOverallPercent(st, isGuest);
+    return {
+      dateKey: k,
+      overallPercent: vis.overallPercent,
+      mood: log.tahlil.mood,
+      bestDeed: log.tahlil.bestDeed.trim(),
+      toImprove: log.tahlil.toImprove.trim(),
+      gratitudeNote: log.tahlil.gratitudeNote.trim(),
+    };
+  });
+
+  const latestDay = recentDays[recentDays.length - 1];
+  const latestPercent = latestDay ? latestDay.overallPercent : 0;
+  const previousDays = recentDays.slice(0, -1);
+  const previousAvgPercent =
+    previousDays.length > 0
+      ? Math.round(previousDays.reduce((acc, d) => acc + d.overallPercent, 0) / previousDays.length)
+      : latestPercent;
+
+  const prevDay = previousDays[previousDays.length - 1];
+  const dropFromPrev = prevDay ? prevDay.overallPercent - latestPercent : 0;
+  const dropFromAvg = previousAvgPercent - latestPercent;
+
+  const hasThreeDaySlide =
+    recentDays.length >= 3 &&
+    recentDays[recentDays.length - 3].overallPercent >
+      recentDays[recentDays.length - 2].overallPercent &&
+    recentDays[recentDays.length - 2].overallPercent > latestPercent;
+
+  const hasMoodDrop =
+    prevDay && prevDay.mood > 0 && latestDay && latestDay.mood > 0 && prevDay.mood - latestDay.mood >= 2;
+
+  const isDeclining =
+    recentDays.length >= 2 &&
+    (dropFromPrev >= 10 || dropFromAvg >= 10 || hasThreeDaySlide || Boolean(hasMoodDrop));
+
+  const dropPoints = Math.max(0, dropFromPrev, dropFromAvg);
+
+  const anchorLog = logs[anchorDateKey];
+  const anchorStats = anchorLog ? calculateDailyStats(anchorLog, goals) : null;
+  const weakSections = anchorStats
+    ? Object.values(anchorStats.sections)
+        .filter((s) => (!isGuest || GUEST_ALLOWED_SECTIONS.includes(s.key)) && s.percent < 60)
+        .sort((a, b) => a.percent - b.percent)
+        .slice(0, 3)
+        .map((s) => ({ key: s.key, title: s.title, percent: s.percent }))
+    : [];
+
+  const latestReflections = isGuest
+    ? []
+    : recentDays
+        .filter((d) => d.bestDeed || d.toImprove || d.gratitudeNote || d.mood > 0)
+        .slice(-3)
+        .map((d) => ({
+          dateKey: d.dateKey,
+          mood: d.mood,
+          bestDeed: d.bestDeed,
+          toImprove: d.toImprove,
+          gratitudeNote: d.gratitudeNote,
+        }));
+
+  const parts: string[] = [];
+  if (recentDays.length > 0) {
+    const timeline = recentDays.map((d) => `${d.dateKey}:${d.overallPercent}%`).join(', ');
+    parts.push(`So'nggi kunlar dinamikasi: ${timeline}.`);
+  }
+  if (isDeclining) {
+    parts.push(
+      `OGOHLANTIRISH_PASAYISH: Foydalanuvchining kunlik darajasi kundan kunga pasaymoqda (oxirgi ko'rsatkich ${latestPercent}%, oldingi o'rtacha ${previousAvgPercent}%, pasayish ${dropPoints}%). Sababini muloyimlik bilan so'rab, amaliy yechim taklif qil.`,
+    );
+  }
+  if (weakSections.length > 0) {
+    parts.push(
+      `Past qolayotgan bo'limlar: ${weakSections.map((w) => `${w.title} (${w.percent}%)`).join(', ')}.`,
+    );
+  }
+  if (latestReflections.length > 0) {
+    const refText = latestReflections
+      .map((r) => {
+        const items: string[] = [];
+        if (r.mood > 0) items.push(`kayfiyat ${r.mood}/5`);
+        if (r.bestDeed) items.push(`yaxshi ishi: "${r.bestDeed}"`);
+        if (r.toImprove) items.push(`yaxshilamoqchi bo'lgani: "${r.toImprove}"`);
+        if (r.gratitudeNote) items.push(`shukronalik: "${r.gratitudeNote}"`);
+        return `[${r.dateKey}] ${items.join('; ')}`;
+      })
+      .join(' | ');
+    parts.push(`O'zini tahlil qilish (Muhosaba) yozuvlari: ${refText}`);
+  }
+
+  return {
+    recentDays,
+    isDeclining,
+    dropPoints,
+    latestPercent,
+    previousAvgPercent,
+    weakSections,
+    latestReflections,
+    summaryForAi: parts.join('\n'),
+  };
+}
+

@@ -1,68 +1,183 @@
-import { useEffect, useRef, useState } from 'react';
-import { Bot, RotateCcw, Send, User } from 'lucide-react';
-import type { ChatMessage, DailySummaryStats } from '../types/tracker';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, Bot, RotateCcw, Send, ShieldCheck, User, WifiOff } from 'lucide-react';
+import type { ChatMessage, DailyLog, DailySummaryStats, UserGoals } from '../types/tracker';
+import { buildOfflineAssistantReply } from '../utils/offlineAssistant';
+import type { DailyPrayerTimes } from '../utils/prayerTimes';
+import type { SeasonInfo } from '../utils/sleepMode';
+import {
+  analyzeProgressAndReflections,
+  calculateVisibleOverallPercent,
+  GUEST_ALLOWED_SECTIONS,
+  type ProgressAndReflectionsAnalysis,
+} from '../utils/trackerLogic';
 
 interface AiAssistantViewProps {
   displayName: string;
   stats: DailySummaryStats;
+  allLogs: Record<string, DailyLog>;
+  goals: UserGoals;
+  selectedDateKey: string;
+  prayerTimes?: DailyPrayerTimes;
+  seasonInfo?: SeasonInfo;
+  isGuest?: boolean;
+  draftPrompt?: string | null;
+  onConsumeDraftPrompt?: () => void;
 }
 
-const SUGGESTED_PROMPTS = [
-  "Bugungi kunlik natijamni tahlil qilib, eng muhim 2 ta maslahat bering.",
+const FULL_SUGGESTED_PROMPTS = [
+  "Menga kunlik Qur'on yodlash (Sabaq, Sabqi, Manzil) tartibini tuzib bering.",
+  "Bugungi kunlik natijam va o'zini tahlil yozuvlarim bo'yicha eng muhim 2 ta maslahat bering.",
   "Bomdod namoziga barvaqt uyg'onish uchun uyqu tartibini qanday tuzay?",
-  "Qur'on tilovati va kitob o'qishga kunlik barqaror vaqt ajratishda yordam bering.",
-  "Vazifalarim va sport o'rtasida muvozanatni qanday saqlasam bo'ladi?",
+  "Vazifalarim, dars jadvali va sport o'rtasida muvozanatni qanday saqlasam bo'ladi?",
 ];
 
-function buildWelcomeMessage(displayName: string): ChatMessage {
+const GUEST_SUGGESTED_PROMPTS = [
+  "Bomdod namoziga barvaqt uyg'onish uchun uyqu tartibini qanday tuzay?",
+  "Namozda xushu va intizomni oshirish uchun 3 ta amaliy maslahat bering.",
+  "Kunlik zikr, salovat va yaxshi amallarni muntazam bajarishga yordam bering.",
+  "Ertalabki sport mashg'ulotini kundalik odatga aylantirish tartibini tuzib bering.",
+];
+
+function buildWelcomeMessage(
+  displayName: string,
+  isGuest: boolean,
+  trend: ProgressAndReflectionsAnalysis,
+): ChatMessage {
+  const scopeText = isGuest
+    ? "Namoz, uyqu tartibi, amallar va sport bo'yicha istalgan savolingizni yozing."
+    : "Namoz, Qur'on yodlash tartibi, uyqu, vazifalar, kitob o'qish, odamiylik, o'zini tahlil qilish yoki sport bo'yicha istalgan savolingizni yozing.";
+
+  const reflectionNote =
+    !isGuest && trend.latestReflections.length > 0
+      ? `\n\nMen «O'zini tahlil qilish» bo'limidagi oxirgi yozuvlaringizni ham ko'rib chiqdim va maslahatlarimda ularni albatta inobatga olaman.`
+      : '';
+
+  const declineAlert = trend.isDeclining
+    ? `\n\n**Ogohlantirish:** So'nggi kunlarda kunlik ko'rsatkichingiz pasayib bormoqda (**${trend.previousAvgPercent}% → ${trend.latestPercent}%**). Nega bunday bo'layapti? Charchoq, vaqt yetishmasligi yoki chalg'ish sabab bo'layaptimi? Ayting, birga amaliy yechim topamiz!`
+    : '';
+
   return {
     id: 'welcome',
     role: 'assistant',
-    text: `Assalomu alaykum, ${displayName}! Men sizning Mizan AI maslahatchingizman. Namoz, Qur'on vaqti, uyqu, vazifalar, kitob o'qish, odamiylik yoki sport bo'yicha istalgan savolingizni yozing.`,
+    text: `Assalomu alaykum, ${displayName}! Men sizning Mizan AI maslahatchingizman. ${scopeText}${reflectionNote}${declineAlert}`,
     timestamp: new Date().toLocaleTimeString('uz-UZ', { hour: '2-digit', minute: '2-digit' }),
   };
 }
 
-export function AiAssistantView({ displayName, stats }: AiAssistantViewProps) {
+function renderFormattedText(text: string) {
+  const parts = text.split(/(\*\*[^*]+\*\*)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+      return (
+        <strong key={idx} className="font-semibold">
+          {part.slice(2, -2)}
+        </strong>
+      );
+    }
+    return <Fragment key={idx}>{part}</Fragment>;
+  });
+}
+
+export function AiAssistantView({
+  displayName,
+  stats,
+  allLogs,
+  goals,
+  selectedDateKey,
+  prayerTimes,
+  seasonInfo,
+  isGuest = false,
+  draftPrompt = null,
+  onConsumeDraftPrompt,
+}: AiAssistantViewProps) {
+  const trend = useMemo(
+    () => analyzeProgressAndReflections(allLogs, goals, selectedDateKey, isGuest),
+    [allLogs, goals, selectedDateKey, isGuest],
+  );
+
   const [messages, setMessages] = useState<ChatMessage[]>(() => [
-    buildWelcomeMessage(displayName),
+    buildWelcomeMessage(displayName, isGuest, trend),
   ]);
   const [input, setInput] = useState('');
-  const [shareStats, setShareStats] = useState(true);
+  // Enable sharing Muhosaba reflections & progress trend by default for named users as requested
+  const [shareMuhosabaAndTrend, setShareMuhosabaAndTrend] = useState(() => !isGuest);
+  const [shareDetailedStats, setShareDetailedStats] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [lastFailedText, setLastFailedText] = useState<string | null>(null);
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
 
-  // Keep welcome greeting synced with updated displayName if conversation hasn't started
   useEffect(() => {
     setMessages((prev) => {
       if (prev.length === 1 && prev[0].id === 'welcome') {
-        return [buildWelcomeMessage(displayName)];
+        return [buildWelcomeMessage(displayName, isGuest, trend)];
       }
       return prev;
     });
-  }, [displayName]);
+  }, [displayName, isGuest, trend]);
 
-  // Always keep newest message / loading state scrolled into view
+  useEffect(() => {
+    if (draftPrompt && draftPrompt.trim()) {
+      setInput(draftPrompt.trim());
+      onConsumeDraftPrompt?.();
+    }
+  }, [draftPrompt, onConsumeDraftPrompt]);
+
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
   }, [messages, isLoading, errorMsg]);
 
   const buildContextSummary = () => {
-    if (!shareStats) return '';
-    const lines = Object.values(stats.sections).map(
-      (s) => `- ${s.title}: ${s.percent}% (${s.summary}, ${s.detail})`,
-    );
-    return `Foydalanuvchi ismi: ${displayName}\nSana: ${stats.dateKey}\nUmumiy natija: ${stats.overallPercent}%\n${lines.join('\n')}`;
+    const blocks: string[] = [];
+
+    if (shareDetailedStats) {
+      const allowedSections = isGuest
+        ? GUEST_ALLOWED_SECTIONS.map((k) => stats.sections[k])
+        : Object.values(stats.sections);
+      const lines = allowedSections.map((s) => `- ${s.title}: ${s.percent}% (${s.summary})`);
+      const overall = calculateVisibleOverallPercent(stats, isGuest);
+      blocks.push(
+        `Foydalanuvchi: ${isGuest ? 'Mehmon' : displayName}\nSana: ${stats.dateKey}\nUmumiy natija: ${overall.overallPercent}%\n${lines.join('\n')}`,
+      );
+    }
+
+    if (shareMuhosabaAndTrend && trend.summaryForAi) {
+      blocks.push(trend.summaryForAi);
+    }
+
+    return blocks.join('\n\n');
+  };
+
+  const appendOfflineReply = (clean: string) => {
+    const reply = buildOfflineAssistantReply({
+      message: clean,
+      displayName,
+      isGuest,
+      stats,
+      trend,
+      prayerTimes,
+      seasonInfo,
+    });
+    const aiMsg: ChatMessage = {
+      id: `a_${Date.now()}`,
+      role: 'assistant',
+      text: reply,
+      timestamp: new Date().toLocaleTimeString('uz-UZ', { hour: '2-digit', minute: '2-digit' }),
+    };
+    setMessages((prev) => [...prev, aiMsg]);
   };
 
   const requestAssistant = async (clean: string, conversationForHistory: ChatMessage[]) => {
     setErrorMsg(null);
     setLastFailedText(null);
-    setIsLoading(true);
 
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      appendOfflineReply(clean);
+      return;
+    }
+
+    setIsLoading(true);
     const controller = new AbortController();
     const timeoutId = window.setTimeout(() => controller.abort(), 45000);
 
@@ -105,14 +220,22 @@ export function AiAssistantView({ displayName, stats }: AiAssistantViewProps) {
       };
       setMessages((prev) => [...prev, aiMsg]);
     } catch (err) {
-      const isAbort = err instanceof DOMException && err.name === 'AbortError';
-      const msg = isAbort
-        ? "Javob kutish vaqti tugadi. Iltimos, qayta urinib ko'ring."
-        : err instanceof Error
-          ? err.message
-          : "AI bilan bog'lanib bo'lmadi.";
-      setErrorMsg(msg);
-      setLastFailedText(clean);
+      const isNetworkOffline =
+        typeof navigator !== 'undefined' && !navigator.onLine ||
+        (err instanceof TypeError && /fetch|network/i.test(err.message));
+
+      if (isNetworkOffline) {
+        appendOfflineReply(clean);
+      } else {
+        const isAbort = err instanceof DOMException && err.name === 'AbortError';
+        const msg = isAbort
+          ? "Javob kutish vaqti tugadi. Iltimos, qayta urinib ko'ring."
+          : err instanceof Error
+            ? err.message
+            : "AI bilan bog'lanib bo'lmadi.";
+        setErrorMsg(msg);
+        setLastFailedText(clean);
+      }
     } finally {
       window.clearTimeout(timeoutId);
       setIsLoading(false);
@@ -146,8 +269,11 @@ export function AiAssistantView({ displayName, stats }: AiAssistantViewProps) {
     if (isLoading) return;
     setErrorMsg(null);
     setLastFailedText(null);
-    setMessages([buildWelcomeMessage(displayName)]);
+    setMessages([buildWelcomeMessage(displayName, isGuest, trend)]);
   };
+
+  const suggestedPrompts = isGuest ? GUEST_SUGGESTED_PROMPTS : FULL_SUGGESTED_PROMPTS;
+  const isOffline = typeof navigator !== 'undefined' ? !navigator.onLine : false;
 
   return (
     <div className="space-y-5">
@@ -161,20 +287,31 @@ export function AiAssistantView({ displayName, stats }: AiAssistantViewProps) {
               Sun'iy intellekt maslahatchi
             </h1>
             <p className="text-sm text-[var(--text-muted)]">
-              Shaxsiy intizom, ibodat va kunlik rivojlanish yordamchisi
+              Shaxsiy intizom, muhosaba tahlili va kunlik rivojlanish yordamchisi
             </p>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-4">
+          {!isGuest && (
+            <label className="inline-flex items-center gap-2 text-xs font-medium text-[var(--text-secondary)] cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={shareMuhosabaAndTrend}
+                onChange={(e) => setShareMuhosabaAndTrend(e.target.checked)}
+                className="w-4 h-4 accent-[var(--accent)]"
+              />
+              <span>O'zini tahlil kommentlari va dinamikani ulash</span>
+            </label>
+          )}
           <label className="inline-flex items-center gap-2 text-xs font-medium text-[var(--text-secondary)] cursor-pointer select-none">
             <input
               type="checkbox"
-              checked={shareStats}
-              onChange={(e) => setShareStats(e.target.checked)}
+              checked={shareDetailedStats}
+              onChange={(e) => setShareDetailedStats(e.target.checked)}
               className="w-4 h-4 accent-[var(--accent)]"
             />
-            <span>Bugungi statistikamni maslahatga qo'shish</span>
+            <span>Foiz ko'rsatkichlarini ulash</span>
           </label>
           {messages.length > 1 && (
             <button
@@ -190,9 +327,59 @@ export function AiAssistantView({ displayName, stats }: AiAssistantViewProps) {
         </div>
       </div>
 
+      {/* Declining Progress Warning Banner */}
+      {trend.isDeclining && (
+        <div
+          role="alert"
+          className="rounded-2xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/35 p-4 flex flex-wrap items-center justify-between gap-4"
+        >
+          <div className="flex items-start gap-3">
+            <AlertTriangle className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" aria-hidden="true" />
+            <div className="space-y-0.5">
+              <div className="text-sm font-semibold text-amber-900 dark:text-amber-200">
+                Diqqat: darajangiz pasayib bormoqda ({trend.previousAvgPercent}% → {trend.latestPercent}%)
+              </div>
+              <p className="text-xs text-amber-800 dark:text-amber-300">
+                Nega so'nggi kunlarda pasayish bo'layapti? Sababini yozing — birga tahlil qilib yechim topamiz.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={isLoading}
+            onClick={() =>
+              sendMessage(
+                "So'nggi kunlarda natijalarim pasayib ketayapti. Nega bunday bo'layotganini tahlil qilib, amaliy yechim topishga yordam bering.",
+              )
+            }
+            className="px-3.5 py-2 rounded-xl text-xs font-semibold bg-amber-600 text-white hover:bg-amber-700 transition-colors whitespace-nowrap shrink-0"
+          >
+            Sababini tahlil qilish
+          </button>
+        </div>
+      )}
+
+      {/* Confidentiality & Offline Status */}
+      <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--text-muted)]">
+        <span className="flex items-center gap-2">
+          <ShieldCheck className="w-4 h-4 text-[var(--accent)] shrink-0" aria-hidden="true" />
+          <span>
+            {!isGuest && shareMuhosabaAndTrend
+              ? "O'zini tahlil (Muhosaba) yozuvlaringiz va natija dinamikasi shaxsiy maslahat uchun ulangan."
+              : "Maxfiylik himoyalangan: shaxsiy yozuvlaringiz faqat ruxsatingiz bilan suhbatga ulanadi."}
+          </span>
+        </span>
+        {isOffline && (
+          <span className="inline-flex items-center gap-1.5 text-amber-600 dark:text-amber-400 font-medium">
+            <WifiOff className="w-3.5 h-3.5" aria-hidden="true" />
+            Oflayn yordamchi faol
+          </span>
+        )}
+      </div>
+
       {/* Suggested Questions */}
       <div className="flex flex-wrap gap-2">
-        {SUGGESTED_PROMPTS.map((prompt) => (
+        {suggestedPrompts.map((prompt) => (
           <button
             key={prompt}
             type="button"
@@ -226,7 +413,7 @@ export function AiAssistantView({ displayName, stats }: AiAssistantViewProps) {
                     : 'bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-[var(--text-primary)]'
                 }`}
               >
-                <div>{msg.text}</div>
+                <div>{msg.role === 'assistant' ? renderFormattedText(msg.text) : msg.text}</div>
                 <div
                   className={`text-[10px] font-mono mt-1.5 ${
                     msg.role === 'user' ? 'opacity-80 text-right' : 'text-[var(--text-muted)]'

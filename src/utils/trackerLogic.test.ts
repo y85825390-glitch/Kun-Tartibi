@@ -1,18 +1,36 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  analyzeProgressAndReflections,
   calculateDailyStats,
   calculateSleepMinutes,
+  calculateVisibleOverallPercent,
   createDefaultProfile,
   createEmptyDailyLog,
+  DEFAULT_GOALS,
   exportToCsvString,
   exportToJsonString,
   formatMinutesAsHours,
   hashPassword,
+  isViewAllowedForMode,
   sanitizeDailyLogForStorage,
+  shouldShowPasswordReset,
   validateDisplayName,
 } from './trackerLogic';
 import { calculatePrayerTimes, getNextPrayerInfo } from './prayerTimes';
+import { buildQuranMemorizationPlan, QURAN_HIFZ_TIPS } from './quranPlan';
+import {
+  evaluateSleepOverrideReason,
+  getSeasonalSleepSchedule,
+  isSleepModeWindow,
+} from './sleepMode';
+import {
+  generateGuestHospitalityPlan,
+  generateWeekendRoutine,
+  isWeekendDateKey,
+  SUNNAT_ETIQUETTE_CATEGORIES,
+} from './routinesAndEtiquette';
+import { buildOfflineAssistantReply } from './offlineAssistant';
 import { DEFAULT_WEEKLY_SCHEDULE } from '../data/defaultSchedule';
 
 test('calculateSleepMinutes handles overnight and same-day sleep', () => {
@@ -20,6 +38,16 @@ test('calculateSleepMinutes handles overnight and same-day sleep', () => {
   assert.equal(calculateSleepMinutes('23:15', '06:00'), 405);
   assert.equal(calculateSleepMinutes('01:00', '07:30'), 390);
   assert.equal(calculateSleepMinutes('invalid', '07:30'), 0);
+});
+
+test('createEmptyDailyLog initializes sleep to normal healthy baseline', () => {
+  const empty = createEmptyDailyLog('2026-12-14', 'user-1');
+  assert.equal(empty.uyqu.bedTime, '22:30');
+  assert.equal(empty.uyqu.wakeTime, '06:00');
+  assert.equal(empty.uyqu.durationMinutes, 450);
+  assert.equal(empty.uyqu.quality, 4);
+  const stats = calculateDailyStats(empty);
+  assert.equal(stats.sections.uyqu.percent, 100);
 });
 
 test('formatMinutesAsHours formats hours and minutes cleanly', () => {
@@ -65,6 +93,27 @@ test('calculateDailyStats computes accurate percentages for all 9 sections', () 
   assert.equal(stats.sections.tahlil.percent, 50);
   assert.equal(stats.sections.sportlar.percent, 100);
   assert.equal(stats.overallPercent, Math.round((100 + 100 + 100 + 100 + 50 + 40 + 50 + 50 + 100) / 9));
+
+  const guestOverall = calculateVisibleOverallPercent(stats, true);
+  assert.equal(guestOverall.totalSections, 4);
+  assert.equal(guestOverall.overallPercent, 100);
+});
+
+test('guest mode restricts personal views while named mode allows all', () => {
+  assert.equal(isViewAllowedForMode('jadval', true), false);
+  assert.equal(isViewAllowedForMode('vazifalar', true), false);
+  assert.equal(isViewAllowedForMode('odamiylik', true), false);
+  assert.equal(isViewAllowedForMode('kitob', true), false);
+  assert.equal(isViewAllowedForMode('tahlil', true), false);
+  assert.equal(isViewAllowedForMode('quron', true), false);
+  assert.equal(isViewAllowedForMode('namoz', true), true);
+  assert.equal(isViewAllowedForMode('uyqu', true), true);
+  assert.equal(isViewAllowedForMode('amallar', true), true);
+  assert.equal(isViewAllowedForMode('sportlar', true), true);
+  assert.equal(isViewAllowedForMode('maslahatchi', true), true);
+
+  assert.equal(isViewAllowedForMode('jadval', false), true);
+  assert.equal(isViewAllowedForMode('quron', false), true);
 });
 
 test('sanitizeDailyLogForStorage enforces bounds and strips invalid tasks', () => {
@@ -94,6 +143,7 @@ test('hashPassword is deterministic and export strings contain expected sections
   assert.equal(h1.length, 64);
 
   const profile = createDefaultProfile('u1', 'Abdulloh');
+  assert.equal(profile.strictPrivacy, true);
   const log = createEmptyDailyLog('2026-12-14', 'u1');
   log.namoz.bomdod = true;
   const json = exportToJsonString(profile, { '2026-12-14': log });
@@ -146,3 +196,107 @@ test('validateDisplayName enforces required name with at least 2 characters', ()
   assert.equal(res.valid, true);
   assert.equal(res.cleaned, 'Abdulloh Karimov');
 });
+
+test('buildQuranMemorizationPlan builds 3-phase daily Hifz schedule and tips', () => {
+  const plan = buildQuranMemorizationPlan('5_oyat', 'bomdod', 'Mulk surasi');
+  assert.equal(plan.surahName, 'Mulk surasi');
+  assert.equal(plan.steps.length, 3);
+  assert.equal(plan.steps[0].id, 'sabaq');
+  assert.equal(plan.steps[1].id, 'sabqi');
+  assert.equal(plan.steps[2].id, 'manzil');
+  assert.equal(plan.totalDailyMinutes, 45);
+  assert.ok(plan.steps[0].timeWindow.includes('Bomdod'));
+  assert.ok(QURAN_HIFZ_TIPS.length >= 4);
+});
+
+test('shouldShowPasswordReset activates only after > 3 lockout cycles', () => {
+  assert.equal(shouldShowPasswordReset(0), false);
+  assert.equal(shouldShowPasswordReset(3), false);
+  assert.equal(shouldShowPasswordReset(4), true);
+});
+
+test('seasonal sleep schedule shifts by season and triggers 2h after Xufton', () => {
+  const winterTimes = calculatePrayerTimes('2026-12-14', 'toshkent', 'hanafi');
+  const summerTimes = calculatePrayerTimes('2026-07-15', 'toshkent', 'hanafi');
+  const winterSleep = getSeasonalSleepSchedule('2026-12-14', winterTimes);
+  const summerSleep = getSeasonalSleepSchedule('2026-07-15', summerTimes);
+
+  assert.equal(winterSleep.season.key, 'qish');
+  assert.equal(summerSleep.season.key, 'yoz');
+  assert.notEqual(winterSleep.bedTime, summerSleep.bedTime);
+
+  const nightWin = isSleepModeWindow(new Date(2026, 11, 14, 21, 30), winterTimes);
+  assert.equal(nightWin.inSleepWindow, true);
+  const dayWin = isSleepModeWindow(new Date(2026, 11, 14, 14, 0), winterTimes);
+  assert.equal(dayWin.inSleepWindow, false);
+});
+
+test('evaluateSleepOverrideReason permits the 4 valid reasons and rejects irrelevant input', () => {
+  assert.equal(evaluateSleepOverrideReason("Men AI dan foydali narsa so'ramoqchiman").allowed, true);
+  assert.equal(evaluateSleepOverrideReason("O'ta darajada zaril ishim chiqib qoldi").allowed, true);
+  assert.equal(evaluateSleepOverrideReason("Ilovani parolini yangilamoqchiman").allowed, true);
+  assert.equal(evaluateSleepOverrideReason("Bir amalni belgilamabman shuning uchun").allowed, true);
+  assert.equal(evaluateSleepOverrideReason("Shunchaki o'yin o'ynamoqchiman").allowed, false);
+});
+
+test('weekend routine, home guest plan, and Sunnat etiquette catalog work cleanly', () => {
+  assert.equal(isWeekendDateKey('2026-12-12'), true); // Saturday
+  assert.equal(isWeekendDateKey('2026-12-13'), true); // Sunday
+  assert.equal(isWeekendDateKey('2026-12-14'), false); // Monday
+
+  const times = calculatePrayerTimes('2026-12-12', 'toshkent', 'hanafi');
+  const wkPlan = generateWeekendRoutine('2026-12-12', ['oila', 'quron_ilm'], 'Bog sayri', times);
+  assert.ok(wkPlan.steps.length >= 5);
+
+  const guestPlan = generateGuestHospitalityPlan('2026-12-14', 'qarindosh', '15:00', 'Osh damlash');
+  assert.equal(guestPlan.hasGuestToday, true);
+  assert.ok(guestPlan.steps.some((s) => s.title.includes('Osh damlash')));
+
+  const allText = SUNNAT_ETIQUETTE_CATEGORIES.map((c) => c.title).join(' ');
+  assert.ok(allText.includes("Ko'chada yurish"));
+  assert.ok(allText.includes("O'tirish"));
+  assert.ok(allText.includes('Suv ichish'));
+});
+
+test('analyzeProgressAndReflections detects declining progress and passes Muhosaba to AI & offline fallback', () => {
+  const day1 = createEmptyDailyLog('2026-12-12', 'u1');
+  day1.namoz = { ...day1.namoz, bomdod: true, peshin: true, asr: true, shom: true, xufton: true };
+  day1.sportlar.minutes = 30;
+  day1.tahlil.mood = 5;
+
+  const day2 = createEmptyDailyLog('2026-12-13', 'u1');
+  day2.namoz = { ...day2.namoz, bomdod: true, peshin: true };
+  day2.tahlil.mood = 3;
+
+  const day3 = createEmptyDailyLog('2026-12-14', 'u1');
+  day3.uyqu.durationMinutes = 0; // drops further
+  day3.tahlil = {
+    mood: 2,
+    bestDeed: 'Ertalab zikr qildim',
+    toImprove: 'Telefonga kamroq qarash',
+    gratitudeNote: 'Soglik uchun shukr',
+  };
+
+  const analysis = analyzeProgressAndReflections(
+    { '2026-12-12': day1, '2026-12-13': day2, '2026-12-14': day3 },
+    DEFAULT_GOALS,
+    '2026-12-14',
+    false,
+  );
+  assert.equal(analysis.isDeclining, true);
+  assert.ok(analysis.summaryForAi.includes('OGOHLANTIRISH_PASAYISH'));
+  assert.ok(analysis.summaryForAi.includes('Telefonga kamroq qarash'));
+
+  const stats = calculateDailyStats(day3, DEFAULT_GOALS);
+  const offlineReply = buildOfflineAssistantReply({
+    message: 'Bugungi holatim qanday?',
+    displayName: 'Abdulloh',
+    isGuest: false,
+    stats,
+    trend: analysis,
+  });
+  assert.ok(offlineReply.includes('Oflayn yordamchi'));
+  assert.ok(offlineReply.includes('pasaymoqda'));
+  assert.ok(offlineReply.includes('Telefonga kamroq qarash'));
+});
+

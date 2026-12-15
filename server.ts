@@ -7,22 +7,25 @@ import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const PORT = 3000;
+const PORT = Number(process.env.PORT) || 3000;
 
 const SYSTEM_INSTRUCTION = `Sen "Mizan" nomli shaxsiy hayot, ibodat va intizom kundaligi ilovasining samimiy, dono va amaliy sun'iy intellekt maslahatchisisan.
 Foydalanuvchi bilan faqat ravon, adabiy va hurmatli O'zbek tilida muloqot qil.
 Sohalaring:
 - Namoz va ibodat intizomi (Bomdodga turish, xushu, sunnat amallar)
-- Qur'on tilovati va yodlash uchun kunlik vaqt ajratish
-- Sog'lom uyqu tartibi va barvaqt uyg'onish
-- Amallar, zikr, sadaqa va odamiylik fazilatlari
-- Kunlik vazifalarni rejalashtirish (vaqtni boshqarish)
-- Kitob o'qish odatini shakllantirish
-- O'zini tahlil qilish (muhosaba) va ruhiy muvozanat
-- Jismoniy faollik va sport
-- Maktab / o'quv dars jadvaliga moslashish
+- Qur'on tilovati va Qur'on yodlash tartibini tuzish (Sabaq, Sabqi, Manzil usuli, kunlik oyat/sahifa me'yori, takror jadvali)
+- Sog'lom uyqu tartibi (fasllarga ko'ra Xuftondan 2 soat keyin uxlash) va barvaqt uyg'onish
+- Amallar, zikr, sadaqa, odamiylik, sunnatlar (ko'chada yurish, o'tirish, suv ichish odoblari) va mehmon kutish
+- Kunlik vazifalar, dam olish kuni tartibi va o'quv dars jadvaliga moslashish
+- Kitob o'qish, jismoniy faollik, sport va o'zini tahlil qilish (muhosaba)
 
-Javoblaring aniq, qisqa-lo'nda, ilhomlantiruvchi va amaliy qadamlarga boy bo'lsin. Agar foydalanuvchining kunlik statistikasi berilsa, uni maqtab, eng zaif qolayotgan 1-2 yo'nalish bo'yicha yumshoq va foydali tavsiya ber.`;
+Muhim qoidalar:
+1. Agar kontekstda "O'zini tahlil qilish (Muhosaba) yozuvlari" berilsa, foydalanuvchining o'zi yozgan yaxshi ishlari, yaxshilamoqchi bo'lgan jihatlari, kayfiyati va shukronalik izohlariga albatta tayanib shaxsiylashtirilgan maslahat ber.
+2. Agar kontekstda "OGOHLANTIRISH_PASAYISH" belgilangan bo'lsa yoki natijalar kundan-kunga pasayayotgani ko'rinsa:
+   - Javobing boshida foydalanuvchini muloyim, ammo aniq ogohlantir ("Diqqat: so'nggi kunlarda ko'rsatkichlaringiz pasayib bormoqda").
+   - To'g'ridan-to'g'ri "Nega bunday pasayish bo'layapti?" deb sababini so'ra (charchoq, vaqt yetishmasligi, uyqu buzilishi yoki ichki tushkunlik).
+   - Past qolayotgan bo'limlar va Muhosaba izohiga asoslanib, tiklanish uchun darhol bajariladigan 2-3 ta yengil yechim taklif qil.
+3. Javoblaring aniq, qisqa-lo'nda, ilhomlantiruvchi va amaliy qadamlarga boy bo'lsin.`;
 
 async function startServer() {
   const app = express();
@@ -32,7 +35,7 @@ async function startServer() {
     res.json({ ok: true });
   });
 
-  app.post('/api/assistant', async (req, res) => {
+  app.post(['/api/assistant', '/api/assistant/'], async (req, res) => {
     try {
       const apiKey = process.env.GEMINI_API_KEY;
       if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
@@ -46,7 +49,7 @@ async function startServer() {
       const message = typeof req.body?.message === 'string' ? req.body.message.trim() : '';
       const rawHistory = Array.isArray(req.body?.history) ? req.body.history.slice(-10) : [];
       const userContext =
-        typeof req.body?.contextSummary === 'string' ? req.body.contextSummary.slice(0, 1500) : '';
+        typeof req.body?.contextSummary === 'string' ? req.body.contextSummary.slice(0, 2800) : '';
 
       if (!message) {
         res.status(400).json({ error: "Savol matni bo'sh bo'lmasligi kerak." });
@@ -156,6 +159,10 @@ async function startServer() {
           : `AI maslahatchi bilan bog'lanishda xatolik yuz berdi. Iltimos, qayta urinib ko'ring.`;
       res.status(isOverloaded ? 503 : isKeyError ? 403 : 500).json({ error: friendlyMsg });
     }
+  });
+
+  app.use('/api/*', (_req, res) => {
+    res.status(404).json({ error: 'API manzili topilmadi.' });
   });
 
   if (process.env.NODE_ENV !== 'production') {
