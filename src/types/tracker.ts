@@ -15,6 +15,7 @@ export type NavViewId =
   | 'overview'
   | TrackerSectionKey
   | 'jadval'
+  | 'english'
   | 'statistika'
   | 'maslahatchi'
   | 'sozlamalar';

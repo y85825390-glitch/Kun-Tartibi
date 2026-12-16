@@ -7,6 +7,7 @@ import {
   Clock,
   Dumbbell,
   HeartHandshake,
+  Languages,
   ListTodo,
   Lock,
   Moon,
@@ -16,7 +17,12 @@ import {
   Sun,
   UserCheck,
 } from 'lucide-react';
-import { SCHEDULE_WEEKDAYS, type ScheduleSlot, type WeekdayKey } from '../data/defaultSchedule';
+import {
+  SCHEDULE_WEEKDAYS,
+  type GradeClassId,
+  type ScheduleSlot,
+  type WeekdayKey,
+} from '../data/defaultSchedule';
 import { WISDOM_QUOTES } from '../data/wisdomQuotes';
 import type {
   DailyLog,
@@ -50,6 +56,7 @@ interface OverviewDashboardProps {
   stats: DailySummaryStats;
   prayerTimes: DailyPrayerTimes;
   cityId: string;
+  scheduleGrade?: GradeClassId;
   schedule: ScheduleSlot[];
   onNavigate: (view: NavViewId) => void;
   onRequestNamedEntry: () => void;
@@ -81,6 +88,7 @@ export function OverviewDashboard({
   stats,
   prayerTimes,
   cityId,
+  scheduleGrade = '8-sinf',
   schedule,
   onNavigate,
   onRequestNamedEntry,
@@ -298,21 +306,31 @@ export function OverviewDashboard({
               <CalendarDays className="w-4 h-4 text-[var(--accent)] shrink-0" aria-hidden="true" />
               <div>
                 <h2 className="text-base font-semibold text-[var(--text-primary)]">
-                  Bugungi dars jadvali ({weekdayMatch?.title ?? 'Dushanba'})
+                  Bugungi dars jadvali ({scheduleGrade} · {weekdayMatch?.title ?? 'Dushanba'})
                 </h2>
                 <p className="text-xs text-[var(--text-muted)]">
                   {todaysLessons.length} ta dars rejalashtirilgan
                 </p>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={() => onNavigate('jadval')}
-              className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--accent)] hover:underline whitespace-nowrap shrink-0"
-            >
-              <span>To'liq haftalik jadval</span>
-              <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
-            </button>
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => onNavigate('english')}
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--accent-text)] bg-[var(--bg-highlight)] border border-[var(--border-highlight)] px-3 py-1.5 rounded-xl hover:opacity-90 whitespace-nowrap shrink-0"
+              >
+                <Languages className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>English vocabulary</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('jadval')}
+                className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--accent)] hover:underline whitespace-nowrap shrink-0"
+              >
+                <span>To'liq haftalik jadval</span>
+                <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">

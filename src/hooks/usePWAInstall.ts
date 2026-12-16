@@ -5,10 +5,31 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
 }
 
+// Singleton capture so multiple components (Header + Settings) never miss the browser's prompt event
+let globalDeferredPrompt: BeforeInstallPromptEvent | null = null;
+const promptListeners = new Set<(evt: BeforeInstallPromptEvent | null) => void>();
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('beforeinstallprompt', (e: Event) => {
+    e.preventDefault();
+    globalDeferredPrompt = e as BeforeInstallPromptEvent;
+    promptListeners.forEach((cb) => cb(globalDeferredPrompt));
+  });
+
+  window.addEventListener('appinstalled', () => {
+    globalDeferredPrompt = null;
+    promptListeners.forEach((cb) => cb(null));
+  });
+}
+
 export function usePWAInstall() {
-  const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(
+    () => globalDeferredPrompt,
+  );
   const [isInstalled, setIsInstalled] = useState(false);
   const [isIOS, setIsIOS] = useState(false);
+  const [isEmbeddedFrame, setIsEmbeddedFrame] = useState(false);
+  const [swReady, setSwReady] = useState(false);
 
   useEffect(() => {
     const isStandalone =
@@ -19,30 +40,43 @@ export function usePWAInstall() {
     const userAgent = window.navigator.userAgent.toLowerCase();
     setIsIOS(/iphone|ipad|ipod/.test(userAgent));
 
-    const handleBeforeInstallPrompt = (e: Event) => {
-      e.preventDefault();
-      setDeferredPrompt(e as BeforeInstallPromptEvent);
+    try {
+      setIsEmbeddedFrame(window.self !== window.top);
+    } catch {
+      setIsEmbeddedFrame(true);
+    }
+
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.getRegistrations().then((regs) => {
+        setSwReady(regs.length > 0 || Boolean(navigator.serviceWorker.controller));
+      });
+    }
+
+    const listener = (evt: BeforeInstallPromptEvent | null) => {
+      setDeferredPrompt(evt);
     };
+    promptListeners.add(listener);
 
     const handleAppInstalled = () => {
       setIsInstalled(true);
       setDeferredPrompt(null);
     };
 
-    window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
     window.addEventListener('appinstalled', handleAppInstalled);
 
     return () => {
-      window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
+      promptListeners.delete(listener);
       window.removeEventListener('appinstalled', handleAppInstalled);
     };
   }, []);
 
   const install = async () => {
-    if (!deferredPrompt) return false;
-    await deferredPrompt.prompt();
-    const { outcome } = await deferredPrompt.userChoice;
+    const promptEvt = deferredPrompt || globalDeferredPrompt;
+    if (!promptEvt) return false;
+    await promptEvt.prompt();
+    const { outcome } = await promptEvt.userChoice;
     if (outcome === 'accepted') {
+      globalDeferredPrompt = null;
       setIsInstalled(true);
       setDeferredPrompt(null);
       return true;
@@ -54,6 +88,8 @@ export function usePWAInstall() {
     isInstallable: !!deferredPrompt,
     isInstalled,
     isIOS,
+    isEmbeddedFrame,
+    swReady,
     install,
   };
 }

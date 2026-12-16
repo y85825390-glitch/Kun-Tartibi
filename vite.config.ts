@@ -88,6 +88,20 @@ export default defineConfig(() => {
                 },
               },
             },
+            {
+              urlPattern: /^\/books\/.*\.json$/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'mizan-full-books-cache',
+                expiration: {
+                  maxEntries: 30,
+                  maxAgeSeconds: 60 * 60 * 24 * 365,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
           ],
         },
         devOptions: {

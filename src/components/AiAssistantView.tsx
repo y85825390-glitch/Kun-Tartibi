@@ -179,37 +179,56 @@ export function AiAssistantView({
 
     setIsLoading(true);
     const controller = new AbortController();
-    const timeoutId = window.setTimeout(() => controller.abort(), 45000);
+    const timeoutId = window.setTimeout(() => controller.abort(), 38000);
+
+    const payloadBody = JSON.stringify({
+      message: clean,
+      history: conversationForHistory
+        .filter((m) => m.id !== 'welcome')
+        .slice(-8)
+        .map((m) => ({ role: m.role, text: m.text })),
+      contextSummary: buildContextSummary(),
+    });
 
     try {
-      const response = await fetch('/api/assistant', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: controller.signal,
-        body: JSON.stringify({
-          message: clean,
-          history: conversationForHistory
-            .filter((m) => m.id !== 'welcome')
-            .slice(-8)
-            .map((m) => ({ role: m.role, text: m.text })),
-          contextSummary: buildContextSummary(),
-        }),
-      });
-
-      const rawText = await response.text();
       let data: { reply?: string; error?: string } = {};
-      try {
-        data = JSON.parse(rawText) as { reply?: string; error?: string };
-      } catch {
-        throw new Error(
-          response.ok
-            ? "Serverdan kutilmagan javob keldi. Qayta urinib ko'ring."
-            : `Server xatoligi (${response.status}). Qayta urinib ko'ring.`,
-        );
+      let okResponse = false;
+      let statusCode = 0;
+
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        if (attempt > 0) {
+          await new Promise((r) => setTimeout(r, 700));
+        }
+        const response = await fetch('/api/assistant', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: payloadBody,
+        });
+        statusCode = response.status;
+        const rawText = await response.text();
+        try {
+          data = JSON.parse(rawText) as { reply?: string; error?: string };
+        } catch {
+          data = {
+            error: response.ok
+              ? "Serverdan kutilmagan javob keldi. Qayta urinib ko'ring."
+              : `Server xatoligi (${response.status}). Qayta urinib ko'ring.`,
+          };
+        }
+        if (response.ok && data.reply) {
+          okResponse = true;
+          break;
+        }
+        if (response.status !== 503 && response.status !== 502 && response.status !== 429) {
+          break;
+        }
       }
 
-      if (!response.ok || !data.reply) {
-        throw new Error(data.error || "Javob olishda xatolik yuz berdi.");
+      if (!okResponse || !data.reply) {
+        throw new Error(
+          data.error || `Javob olishda xatolik yuz berdi (${statusCode || 'nomaʼlum'}).`,
+        );
       }
 
       const aiMsg: ChatMessage = {
@@ -221,7 +240,7 @@ export function AiAssistantView({
       setMessages((prev) => [...prev, aiMsg]);
     } catch (err) {
       const isNetworkOffline =
-        typeof navigator !== 'undefined' && !navigator.onLine ||
+        (typeof navigator !== 'undefined' && !navigator.onLine) ||
         (err instanceof TypeError && /fetch|network/i.test(err.message));
 
       if (isNetworkOffline) {

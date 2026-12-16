@@ -31,7 +31,27 @@ import {
   SUNNAT_ETIQUETTE_CATEGORIES,
 } from './routinesAndEtiquette';
 import { buildOfflineAssistantReply } from './offlineAssistant';
-import { DEFAULT_WEEKLY_SCHEDULE } from '../data/defaultSchedule';
+import {
+  DEFAULT_WEEKLY_SCHEDULE,
+  getDefaultScheduleForGrade,
+  SCHEDULE_10_SINF,
+  SCHEDULE_5_SINF,
+} from '../data/defaultSchedule';
+import { searchUzbekBooks, UZBEK_OFFLINE_BOOKS } from '../data/uzbekBooks';
+import { matchWorkoutForActivity, SPORT_WORKOUTS } from '../data/sportWorkouts';
+import {
+  BBC_VIDEO_LESSONS,
+  CEFR_LEVELS,
+  ENGLISH_PODCASTS,
+  ENGLISH_VOCAB_BY_LEVEL,
+  evaluateEnglishProgress,
+} from '../data/englishData';
+import {
+  cleanBookRawText,
+  cyrillicToUzbekLatin,
+  isTextReadable,
+  splitFullBookIntoChapters,
+} from './bookFormatter';
 
 test('calculateSleepMinutes handles overnight and same-day sleep', () => {
   assert.equal(calculateSleepMinutes('22:30', '05:30'), 420);
@@ -106,6 +126,7 @@ test('guest mode restricts personal views while named mode allows all', () => {
   assert.equal(isViewAllowedForMode('kitob', true), false);
   assert.equal(isViewAllowedForMode('tahlil', true), false);
   assert.equal(isViewAllowedForMode('quron', true), false);
+  assert.equal(isViewAllowedForMode('english', true), false);
   assert.equal(isViewAllowedForMode('namoz', true), true);
   assert.equal(isViewAllowedForMode('uyqu', true), true);
   assert.equal(isViewAllowedForMode('amallar', true), true);
@@ -114,6 +135,7 @@ test('guest mode restricts personal views while named mode allows all', () => {
 
   assert.equal(isViewAllowedForMode('jadval', false), true);
   assert.equal(isViewAllowedForMode('quron', false), true);
+  assert.equal(isViewAllowedForMode('english', false), true);
 });
 
 test('sanitizeDailyLogForStorage enforces bounds and strips invalid tasks', () => {
@@ -180,12 +202,96 @@ test('calculatePrayerTimes computes valid ordered HH:MM times and Hanafi vs Shaf
   assert.ok(next.remainingText.includes('qoldi'));
 });
 
-test('DEFAULT_WEEKLY_SCHEDULE matches 8 slots and Juma 5-dars is empty', () => {
+test('5-sinf, 8-sinf, and 10-sinf schedules match user screenshots', () => {
   assert.equal(DEFAULT_WEEKLY_SCHEDULE.length, 8);
   assert.equal(DEFAULT_WEEKLY_SCHEDULE[0].days.dushanba?.subject, 'Ona tili');
-  assert.equal(DEFAULT_WEEKLY_SCHEDULE[0].days.dushanba?.teacher, 'Muxlisa Karimova');
   assert.equal(DEFAULT_WEEKLY_SCHEDULE[4].days.juma, null);
-  assert.equal(DEFAULT_WEEKLY_SCHEDULE[7].days.juma?.subject, 'Matematika');
+
+  assert.equal(SCHEDULE_10_SINF.length, 7);
+  assert.equal(SCHEDULE_10_SINF[0].days.dushanba?.subject, 'Matematika');
+  assert.equal(SCHEDULE_10_SINF[0].days.dushanba?.teacher, 'Gulnozaxon Rasulova');
+  assert.equal(SCHEDULE_10_SINF[1].days.dushanba, null);
+  assert.equal(SCHEDULE_10_SINF[6].days.dushanba?.subject, 'Tarbiya');
+
+  assert.equal(SCHEDULE_5_SINF.length, 8);
+  assert.equal(SCHEDULE_5_SINF[0].days.dushanba?.subject, 'Jismoniy tarbiya');
+  assert.equal(SCHEDULE_5_SINF[0].days.dushanba?.teacher, 'Muhammadqodir Parpiyev');
+  assert.equal(SCHEDULE_5_SINF[5].days.chorshanba?.subject, 'Shaxmat');
+  assert.equal(SCHEDULE_5_SINF[7].days.juma?.subject, "Tasviriy san'at");
+
+  assert.equal(getDefaultScheduleForGrade('10-sinf').length, 7);
+  assert.equal(getDefaultScheduleForGrade('5-sinf').length, 8);
+});
+
+test('uzbek full-length offline books search and bookFormatter work cleanly', () => {
+  assert.ok(UZBEK_OFFLINE_BOOKS.length >= 8);
+  const all = searchUzbekBooks('');
+  assert.equal(all.length, UZBEK_OFFLINE_BOOKS.length);
+
+  const qodiriy = searchUzbekBooks('Abdulla Qodiriy');
+  assert.equal(qodiriy.length, 1);
+  assert.equal(qodiriy[0].id, 'otkan-kunlar');
+  assert.ok(qodiriy[0].chaptersCount >= 100);
+  assert.equal(qodiriy[0].fullAssetUrl, '/books/otkan-kunlar.json');
+
+  const latin = cyrillicToUzbekLatin('Саодат асри қиссалари — ўзбек тилида');
+  assert.equal(latin, "Saodat asri qissalari — o'zbek tilida");
+
+  const sampleSentences = [
+    "Insonning qalb pokligi, halol mehnati va sabri uni doimo yuksaklikka olib chiqadi.",
+    "Tonggi barvaqt uyg'onish, kitob mutolaa qilish va ota-onaga hurmat ko'rsatish baraka manbaidir.",
+    "Ilm olish har bir kishi uchun umr bo'yi davom etadigan sharafli va foydali mashg'ulotdir.",
+    "Yaxshi do'stlar bilan suhbatlashish, vaqtni qadrlash va sport bilan shug'ullanish ruhiyatni tetik tutadi.",
+    "Tarixiy asarlarni o'qish orqali ajdodlarimizning donoligi, adolati va matonatidan ibrat olamiz.",
+  ];
+  const sampleText = Array.from({ length: 45 }, (_, i) =>
+    `${i + 1}. ${sampleSentences[i % sampleSentences.length]}`,
+  ).join('\n\n');
+  const cleaned = cleanBookRawText(`www.ziyouz.com kutubxonasi\n12\n${sampleText}`);
+  assert.equal(cleaned.includes('ziyouz.com'), false);
+  assert.equal(isTextReadable(cleaned), true);
+  const chapters = splitFullBookIntoChapters(cleaned, 'Sinov kitob', 15);
+  assert.ok(chapters.length >= 2);
+});
+
+test('sport guided routines cover Turnik, Otjimaniya, Qorin, Oyoq, Kardio, Umurtqa, and Ertalabki', () => {
+  assert.equal(SPORT_WORKOUTS.length, 7);
+  assert.equal(matchWorkoutForActivity('Turnik va mashqlar').id, 'turnik');
+  assert.equal(matchWorkoutForActivity('Otjimaniya va kuch').id, 'otjimaniya');
+  assert.equal(matchWorkoutForActivity('Qorin (Press) mashqlari').id, 'qorin-press');
+  assert.equal(matchWorkoutForActivity('Oyoq (Squat) mashqlari').id, 'oyoq-kuchi');
+  assert.equal(matchWorkoutForActivity('Yugurish / Kardio').id, 'kardio-qizish');
+  assert.equal(matchWorkoutForActivity('Umurtqa gimnastikasi').id, 'umurtqa-qomat');
+  assert.equal(matchWorkoutForActivity('Yoga / Choʻzilish').id, 'ertalabki');
+});
+
+test('english vocabulary A1-C2 datasets have real BBC YouTube IDs and progress evaluation', () => {
+  assert.equal(CEFR_LEVELS.length, 6);
+  for (const lvl of CEFR_LEVELS) {
+    assert.ok(ENGLISH_VOCAB_BY_LEVEL[lvl.id].length >= 8);
+    assert.ok(ENGLISH_PODCASTS[lvl.id].length >= 2);
+    assert.ok(BBC_VIDEO_LESSONS[lvl.id].length >= 2);
+    for (const pod of ENGLISH_PODCASTS[lvl.id]) {
+      assert.match(pod.youtubeId, /^[A-Za-z0-9_-]{11}$/);
+    }
+    for (const vid of BBC_VIDEO_LESSONS[lvl.id]) {
+      assert.match(vid.youtubeId, /^[A-Za-z0-9_-]{11}$/);
+    }
+  }
+
+  const stalled = evaluateEnglishProgress('B1', [], [], {});
+  assert.equal(stalled.status, 'rivojlanmayapti');
+  assert.equal(stalled.overallEnglishPercent, 0);
+
+  const growing = evaluateEnglishProgress(
+    'B1',
+    ['b1_1', 'b1_2', 'b1_3', 'b1_4'],
+    ['pod_b1_1'],
+    { bbc_b1_1: 80, bbc_b1_2: 60 },
+  );
+  assert.equal(growing.status, 'rivojlanmoqda');
+  assert.ok(growing.overallEnglishPercent >= 50);
+  assert.equal(growing.avgVideoWatchPercent, 70);
 });
 
 test('validateDisplayName enforces required name with at least 2 characters', () => {

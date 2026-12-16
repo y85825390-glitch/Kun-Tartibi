@@ -30,6 +30,7 @@ export const GUEST_RESTRICTED_VIEWS: NavViewId[] = [
   'kitob',
   'tahlil',
   'quron',
+  'english',
 ];
 
 export function isViewAllowedForMode(view: NavViewId, isGuest: boolean): boolean {

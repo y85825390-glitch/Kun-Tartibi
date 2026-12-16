@@ -1,9 +1,11 @@
 import { useState } from 'react';
-import { CalendarDays, Pencil, RotateCcw, X } from 'lucide-react';
+import { CalendarDays, GraduationCap, Pencil, RotateCcw, X } from 'lucide-react';
 import {
-  DEFAULT_WEEKLY_SCHEDULE,
+  getDefaultScheduleForGrade,
   getMondayOfWeek,
+  GRADE_OPTIONS,
   SCHEDULE_WEEKDAYS,
+  type GradeClassId,
   type LessonCell,
   type ScheduleSlot,
   type WeekdayKey,
@@ -11,15 +13,19 @@ import {
 import { formatUzbekDate, getTodayDateKey } from '../../utils/trackerLogic';
 
 interface DarsJadvaliSectionProps {
+  grade: GradeClassId;
   schedule: ScheduleSlot[];
   selectedDateKey: string;
+  onChangeGrade: (nextGrade: GradeClassId) => void;
   onChange: (next: ScheduleSlot[]) => void;
   onReset: () => void;
 }
 
 export function DarsJadvaliSection({
+  grade,
   schedule,
   selectedDateKey,
+  onChangeGrade,
   onChange,
   onReset,
 }: DarsJadvaliSectionProps) {
@@ -87,7 +93,8 @@ export function DarsJadvaliSection({
     setEditingCell(null);
   };
 
-  const totalLessonsCount = schedule.reduce(
+  const activeSlots = schedule.length > 0 ? schedule : getDefaultScheduleForGrade(grade);
+  const totalLessonsCount = activeSlots.reduce(
     (acc, slot) =>
       acc + SCHEDULE_WEEKDAYS.filter((wd) => slot.days[wd.key] !== null).length,
     0,
@@ -101,7 +108,9 @@ export function DarsJadvaliSection({
             <CalendarDays className="w-5 h-5" aria-hidden="true" />
           </div>
           <div>
-            <h1 className="text-xl font-bold text-[var(--text-primary)]">Dars jadvali</h1>
+            <h1 className="text-xl font-bold text-[var(--text-primary)]">
+              Dars jadvali · {grade}
+            </h1>
             <p className="text-sm text-[var(--text-muted)]">
               Haftalik {totalLessonsCount} ta dars · Tahrirlash uchun istalgan dars ustiga bosing
             </p>
@@ -115,6 +124,38 @@ export function DarsJadvaliSection({
           <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
           <span>Asl jadvalga qaytarish</span>
         </button>
+      </div>
+
+      {/* Grade Class Selector: 5-sinf, 8-sinf, 10-sinf */}
+      <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2 text-xs font-semibold text-[var(--text-secondary)]">
+          <GraduationCap className="w-4 h-4 text-[var(--accent)] shrink-0" aria-hidden="true" />
+          <span>Sinfni tanlang:</span>
+        </div>
+        <div className="grid grid-cols-3 gap-2 w-full sm:w-auto">
+          {GRADE_OPTIONS.map((opt) => {
+            const active = grade === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                aria-pressed={active}
+                onClick={() => {
+                  setEditingCell(null);
+                  onChangeGrade(opt.id);
+                }}
+                className={`px-4 py-2.5 rounded-xl border text-left transition-colors ${
+                  active
+                    ? 'bg-[var(--bg-highlight)] border-[var(--border-highlight)] text-[var(--accent-text)]'
+                    : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--accent)]'
+                }`}
+              >
+                <div className="text-xs font-bold">{opt.label}</div>
+                <div className="text-[11px] opacity-80 hidden sm:block">{opt.subtitle}</div>
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {/* Edit Modal / Drawer when a cell is clicked */}
@@ -178,7 +219,7 @@ export function DarsJadvaliSection({
         </form>
       )}
 
-      {/* Weekly Timetable Grid matching reference screenshot */}
+      {/* Weekly Timetable Grid */}
       <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full min-w-[880px] border-collapse text-left">
@@ -214,7 +255,7 @@ export function DarsJadvaliSection({
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--border-subtle)]">
-              {(schedule.length > 0 ? schedule : DEFAULT_WEEKLY_SCHEDULE).map((slot) => (
+              {activeSlots.map((slot) => (
                 <tr key={slot.lessonNumber}>
                   <td className="py-3 px-4 align-middle">
                     <div className="text-xs text-[var(--text-muted)]">{slot.label}</div>

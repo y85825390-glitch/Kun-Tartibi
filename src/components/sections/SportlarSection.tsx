@@ -1,5 +1,14 @@
-import { Dumbbell } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { Dumbbell, PlayCircle } from 'lucide-react';
+import {
+  matchWorkoutForActivity,
+  SPORT_ROUTINE_CATEGORIES,
+  SPORT_WORKOUTS,
+  type SportRoutineCategory,
+  type SportWorkoutRoutine,
+} from '../../data/sportWorkouts';
 import type { SectionStat, SportIntensity, SportlarLog } from '../../types/tracker';
+import { SportVideoPlayer } from '../SportVideoPlayer';
 
 interface SportlarSectionProps {
   data: SportlarLog;
@@ -10,15 +19,37 @@ interface SportlarSectionProps {
 
 const ACTIVITIES = [
   'Piyoda yurish',
-  'Yugurish',
+  'Yugurish / Kardio',
   'Turnik va mashqlar',
+  'Otjimaniya va kuch',
+  'Qorin (Press) mashqlari',
+  'Oyoq (Squat) mashqlari',
+  'Yoga / Choʻzilish',
+  'Umurtqa gimnastikasi',
   'Suzish',
   'Velosiped',
   'Futbol',
-  'Yoga / Choʻzilish',
 ];
 
 export function SportlarSection({ data, stat, targetMinutes, onChange }: SportlarSectionProps) {
+  const [selectedCategory, setSelectedCategory] = useState<SportRoutineCategory>('barchasi');
+  const [activeWorkout, setActiveWorkout] = useState<SportWorkoutRoutine | null>(() =>
+    matchWorkoutForActivity(data.activity),
+  );
+
+  const visibleWorkouts = useMemo(
+    () =>
+      selectedCategory === 'barchasi'
+        ? SPORT_WORKOUTS
+        : SPORT_WORKOUTS.filter((w) => w.category === selectedCategory),
+    [selectedCategory],
+  );
+
+  const handleSelectActivity = (act: string) => {
+    onChange({ ...data, activity: act });
+    setActiveWorkout(matchWorkoutForActivity(act));
+  };
+
   return (
     <div className="space-y-6">
       <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 flex flex-wrap items-center justify-between gap-4">
@@ -47,6 +78,95 @@ export function SportlarSection({ data, stat, targetMinutes, onChange }: Sportla
         </div>
       </div>
 
+      {/* Diverse Guided Exercise Video Courses (Turnik + Otjimaniya + Qorin + Oyoq + Kardio + Umurtqa + Ertalabki) */}
+      <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base font-semibold text-[var(--text-primary)]">
+              Ko'p tarmoqli mashqlar video qo'llanmalari ({SPORT_WORKOUTS.length} xil majmua)
+            </h2>
+            <p className="text-xs text-[var(--text-muted)]">
+              Turnik, otjimaniya, qorin pressi, oyoq, kardio, umurtqa yoki ertalabki cho'zilishdan birini tanlang — animatsiya qadam-baqadam ko'rsatadi
+            </p>
+          </div>
+        </div>
+
+        {/* Category Filter */}
+        <div className="flex flex-wrap gap-2">
+          {SPORT_ROUTINE_CATEGORIES.map((cat) => {
+            const active = selectedCategory === cat.id;
+            return (
+              <button
+                key={cat.id}
+                type="button"
+                aria-pressed={active}
+                onClick={() => setSelectedCategory(cat.id)}
+                className={`px-3 py-1.5 rounded-xl text-xs font-medium border transition-colors ${
+                  active
+                    ? 'bg-[var(--bg-highlight)] border-[var(--border-highlight)] text-[var(--accent-text)] font-semibold'
+                    : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--accent)]'
+                }`}
+              >
+                {cat.label}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
+          {visibleWorkouts.map((workout) => {
+            const isSelected = activeWorkout?.id === workout.id;
+            return (
+              <button
+                key={workout.id}
+                type="button"
+                aria-pressed={isSelected}
+                onClick={() => {
+                  setActiveWorkout(workout);
+                  onChange({
+                    ...data,
+                    activity: workout.title,
+                  });
+                }}
+                className={`text-left rounded-2xl border p-4 transition-colors flex flex-col justify-between gap-3 ${
+                  isSelected
+                    ? 'bg-[var(--bg-highlight)] border-[var(--border-highlight)]'
+                    : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] hover:border-[var(--accent)]'
+                }`}
+              >
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-[var(--accent-text)] font-semibold">
+                    <span>{workout.difficulty} · {workout.steps.length} mashq</span>
+                    <span>{workout.totalDurationLabel}</span>
+                  </div>
+                  <h3 className="text-sm font-bold text-[var(--text-primary)]">{workout.title}</h3>
+                  <p className="text-xs text-[var(--text-muted)] leading-relaxed">
+                    {workout.subtitle}
+                  </p>
+                </div>
+                <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--accent)]">
+                  <PlayCircle className="w-4 h-4" />
+                  <span>{isSelected ? 'Video ochiq' : "Videoni ko'rish"}</span>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      {activeWorkout && (
+        <SportVideoPlayer
+          routine={activeWorkout}
+          onCompleteWorkout={(mins, title) =>
+            onChange({
+              ...data,
+              activity: title,
+              minutes: Math.min(600, data.minutes + mins),
+            })
+          }
+        />
+      )}
+
       <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 space-y-5">
         <div className="space-y-2">
           <span className="text-xs font-medium text-[var(--text-secondary)]">Sport turini tanlang</span>
@@ -55,7 +175,7 @@ export function SportlarSection({ data, stat, targetMinutes, onChange }: Sportla
               <button
                 key={act}
                 type="button"
-                onClick={() => onChange({ ...data, activity: act })}
+                onClick={() => handleSelectActivity(act)}
                 className={`px-3.5 py-2 rounded-xl text-xs font-medium border transition-colors ${
                   data.activity === act
                     ? 'bg-[var(--bg-highlight)] border-[var(--border-highlight)] text-[var(--accent-text)] font-semibold'

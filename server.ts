@@ -2,7 +2,12 @@ import 'dotenv/config';
 import express from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { GoogleGenAI, ThinkingLevel } from '@google/genai';
+import { GoogleGenAI } from '@google/genai';
+import {
+  cleanBookRawText,
+  isTextReadable,
+  splitFullBookIntoChapters,
+} from './src/utils/bookFormatter';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -17,7 +22,7 @@ Sohalaring:
 - Sog'lom uyqu tartibi (fasllarga ko'ra Xuftondan 2 soat keyin uxlash) va barvaqt uyg'onish
 - Amallar, zikr, sadaqa, odamiylik, sunnatlar (ko'chada yurish, o'tirish, suv ichish odoblari) va mehmon kutish
 - Kunlik vazifalar, dam olish kuni tartibi va o'quv dars jadvaliga moslashish
-- Kitob o'qish, jismoniy faollik, sport va o'zini tahlil qilish (muhosaba)
+- Kitob o'qish, jismoniy faollik, sport, ingliz tili o'rganish va o'zini tahlil qilish (muhosaba)
 
 Muhim qoidalar:
 1. Agar kontekstda "O'zini tahlil qilish (Muhosaba) yozuvlari" berilsa, foydalanuvchining o'zi yozgan yaxshi ishlari, yaxshilamoqchi bo'lgan jihatlari, kayfiyati va shukronalik izohlariga albatta tayanib shaxsiylashtirilgan maslahat ber.
@@ -62,6 +67,7 @@ async function startServer() {
           headers: {
             'User-Agent': 'aistudio-build',
           },
+          timeout: 15000,
         },
       });
 
@@ -99,24 +105,30 @@ async function startServer() {
       promptParts.push(`Foydalanuvchining joriy xabari:\n${message}`);
 
       const prompt = promptParts.join('\n\n');
-      const modelsToTry = ['gemini-4-hydrogen', 'gemini-3.5-flash-lite'] as const;
+      const attemptSchedule: { model: 'gemini-3.5-flash-lite' | 'gemini-4-hydrogen'; delayMs: number }[] = [
+        { model: 'gemini-3.5-flash-lite', delayMs: 0 },
+        { model: 'gemini-4-hydrogen', delayMs: 400 },
+        { model: 'gemini-3.5-flash-lite', delayMs: 900 },
+      ];
       let replyText: string | undefined;
       let lastError: unknown = null;
 
-      for (let attempt = 0; attempt < modelsToTry.length; attempt += 1) {
-        const modelName = modelsToTry[attempt];
+      for (let attempt = 0; attempt < attemptSchedule.length; attempt += 1) {
+        const { model: modelName, delayMs } = attemptSchedule[attempt];
+        if (delayMs > 0) {
+          await new Promise((resolve) => setTimeout(resolve, delayMs));
+        }
         try {
-          const response = await ai.models.generateContent({
+          const interaction = await ai.interactions.create({
             model: modelName,
-            contents: prompt,
-            config: {
-              systemInstruction: SYSTEM_INSTRUCTION,
-              ...(modelName === 'gemini-4-hydrogen'
-                ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
-                : {}),
-            },
+            input: prompt,
+            system_instruction: SYSTEM_INSTRUCTION,
+            store: false,
+            ...(modelName === 'gemini-4-hydrogen'
+              ? { generation_config: { thinking_level: 'low' as const } }
+              : {}),
           });
-          replyText = response.text?.trim();
+          replyText = interaction.output_text?.trim();
           if (replyText) break;
         } catch (err) {
           lastError = err;
@@ -124,13 +136,17 @@ async function startServer() {
           const isRetryable =
             msg.includes('503') ||
             msg.includes('UNAVAILABLE') ||
+            msg.includes('high demand') ||
             msg.includes('429') ||
+            msg.includes('RESOURCE_EXHAUSTED') ||
             msg.includes('404') ||
-            msg.includes('NOT_FOUND');
-          if (!isRetryable || attempt === modelsToTry.length - 1) {
+            msg.includes('NOT_FOUND') ||
+            msg.includes('AbortError') ||
+            msg.includes('timeout') ||
+            msg.includes('ETIMEDOUT');
+          if (!isRetryable || attempt === attemptSchedule.length - 1) {
             throw err;
           }
-          await new Promise((resolve) => setTimeout(resolve, 400));
         }
       }
 
@@ -151,13 +167,128 @@ async function startServer() {
       const isKeyError =
         rawMsg.includes('API_KEY_INVALID') || rawMsg.includes('PERMISSION_DENIED') || rawMsg.includes('403');
       const isOverloaded =
-        rawMsg.includes('503') || rawMsg.includes('UNAVAILABLE') || rawMsg.includes('high demand');
+        rawMsg.includes('503') ||
+        rawMsg.includes('UNAVAILABLE') ||
+        rawMsg.includes('high demand') ||
+        rawMsg.includes('429');
       const friendlyMsg = isKeyError
         ? "Gemini API kaliti yaroqsiz yoki topilmadi. Settings > Secrets bo'limini tekshiring."
         : isOverloaded
           ? "Hozirda AI serveri vaqtincha band. Bir necha soniyadan so'ng qayta urinib ko'ring."
           : `AI maslahatchi bilan bog'lanishda xatolik yuz berdi. Iltimos, qayta urinib ko'ring.`;
       res.status(isOverloaded ? 503 : isKeyError ? 403 : 500).json({ error: friendlyMsg });
+    }
+  });
+
+  app.get('/api/books/search', async (req, res) => {
+    try {
+      const qRaw = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+      if (qRaw.length < 2 || qRaw.length > 80) {
+        res.status(400).json({ error: "Qidiruv so'zi kamida 2 ta harf bo'lishi kerak." });
+        return;
+      }
+      // Sanitize Lucene special operators from user query
+      const safeQ = qRaw.replace(/[()[\]{}:"\\^~*?!&|]/g, ' ').trim();
+      if (!safeQ) {
+        res.status(400).json({ error: "Yaroqli qidiruv so'zini kiriting." });
+        return;
+      }
+
+      const luceneQuery = `mediatype:texts AND (${safeQ})`;
+      const url = `https://archive.org/advancedsearch.php?q=${encodeURIComponent(luceneQuery)}&fl[]=identifier,title,creator,language&rows=12&output=json`;
+      const resp = await fetch(url, { signal: AbortSignal.timeout(9000) });
+      if (!resp.ok) {
+        res.status(502).json({ error: "Kutubxona serveri vaqtincha javob bermadi." });
+        return;
+      }
+      const data = (await resp.json()) as {
+        response?: { docs?: { identifier?: string; title?: string; creator?: string; language?: string | string[] }[] };
+      };
+      const items = (data.response?.docs ?? [])
+        .filter((doc) => doc.identifier && doc.title)
+        .slice(0, 10)
+        .map((doc) => ({
+          id: String(doc.identifier),
+          title: Array.isArray(doc.title) ? String(doc.title[0]) : String(doc.title),
+          author: Array.isArray(doc.creator)
+            ? String(doc.creator[0] ?? 'Noma’lum muallif')
+            : String(doc.creator ?? 'Noma’lum muallif'),
+          language: Array.isArray(doc.language)
+            ? String(doc.language[0] ?? '')
+            : String(doc.language ?? ''),
+        }));
+      res.json({ items });
+    } catch (err) {
+      console.error('Books search error:', err instanceof Error ? err.message : err);
+      res.status(502).json({ error: "Onlayn kutubxonadan qidirishda xatolik yuz berdi." });
+    }
+  });
+
+  app.get('/api/books/full', async (req, res) => {
+    try {
+      const id = typeof req.query.id === 'string' ? req.query.id.trim() : '';
+      if (!id || !/^[A-Za-z0-9._-]{2,120}$/.test(id)) {
+        res.status(400).json({ error: "Kitob identifikatori noto'g'ri." });
+        return;
+      }
+
+      const metaUrl = `https://archive.org/metadata/${encodeURIComponent(id)}/files`;
+      const metaResp = await fetch(metaUrl, { signal: AbortSignal.timeout(9000) });
+      if (!metaResp.ok) {
+        res.status(404).json({ error: "Kitob ma'lumotlari topilmadi." });
+        return;
+      }
+      const metaJson = (await metaResp.json()) as {
+        result?: { name?: string; size?: string }[];
+      };
+      const files = metaJson.result ?? [];
+      const txtFile =
+        files.find((f) => typeof f.name === 'string' && f.name.endsWith('_djvu.txt')) ??
+        files.find((f) => typeof f.name === 'string' && f.name.endsWith('.txt'));
+
+      if (!txtFile?.name) {
+        res.status(404).json({ error: "Bu kitob uchun o'qishga tayyor matn fayli topilmadi." });
+        return;
+      }
+
+      const sizeBytes = Number(txtFile.size ?? 0);
+      if (sizeBytes > 6 * 1024 * 1024) {
+        res.status(413).json({ error: "Kitob hajmi juda katta (6 MB dan oshiq)." });
+        return;
+      }
+
+      const dlUrl = `https://archive.org/download/${encodeURIComponent(id)}/${encodeURIComponent(txtFile.name)}`;
+      const textResp = await fetch(dlUrl, { signal: AbortSignal.timeout(15000) });
+      if (!textResp.ok) {
+        res.status(502).json({ error: "Kitob matnini yuklab bo'lmadi." });
+        return;
+      }
+      const rawText = await textResp.text();
+      const titleFromQuery =
+        typeof req.query.title === 'string' && req.query.title.trim()
+          ? req.query.title.trim().slice(0, 120)
+          : id;
+
+      const cleanText = cleanBookRawText(rawText);
+      if (!isTextReadable(cleanText)) {
+        res.status(422).json({
+          error:
+            "Bu nusxaning skaner matni sifatsiz yoki bo'sh chiqdi. Boshqa kitob yoki nashrni tanlang.",
+        });
+        return;
+      }
+
+      const chapters = splitFullBookIntoChapters(cleanText, titleFromQuery);
+      const totalPagesEstimate = Math.max(10, Math.round(cleanText.length / 1800));
+      res.json({
+        id: `archive_${id}`,
+        title: titleFromQuery,
+        totalPagesEstimate,
+        chapters,
+      });
+    } catch (err) {
+      console.error('Books full fetch error:', err instanceof Error ? err.message : err);
+      res.status(502).json({ error: "Kitobni yuklashda vaqtinchalik xatolik yuz berdi." });
     }
   });
 

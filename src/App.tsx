@@ -9,6 +9,7 @@ import {
   Clock,
   Dumbbell,
   HeartHandshake,
+  Languages,
   LayoutDashboard,
   ListTodo,
   Lock,
@@ -30,6 +31,7 @@ import { OverviewDashboard } from './components/OverviewDashboard';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { AmallarSection } from './components/sections/AmallarSection';
 import { DarsJadvaliSection } from './components/sections/DarsJadvaliSection';
+import { EnglishVocabularySection } from './components/sections/EnglishVocabularySection';
 import { KitobSection } from './components/sections/KitobSection';
 import { NamozSection } from './components/sections/NamozSection';
 import { OdamiylikSection } from './components/sections/OdamiylikSection';
@@ -42,7 +44,12 @@ import { SettingsView } from './components/SettingsView';
 import { SleepModeOverlay } from './components/SleepModeOverlay';
 import { StatisticsView } from './components/StatisticsView';
 import { WelcomeScreen } from './components/WelcomeScreen';
-import { DEFAULT_WEEKLY_SCHEDULE, type ScheduleSlot } from './data/defaultSchedule';
+import {
+  getDefaultScheduleForGrade,
+  SCHEDULES_BY_GRADE,
+  type GradeClassId,
+  type ScheduleSlot,
+} from './data/defaultSchedule';
 import {
   auth,
   ensureCloudUserProfile,
@@ -78,6 +85,8 @@ import {
 const LS_PROFILE_KEY = 'mizan_profile_v1';
 const LS_LOGS_KEY = 'mizan_logs_v1';
 const LS_SCHEDULE_KEY = 'mizan_schedule_v1';
+const LS_SCHEDULE_GRADE_KEY = 'mizan_schedule_grade_v1';
+const LS_SCHEDULES_MAP_KEY = 'mizan_schedules_by_grade_v1';
 const LS_CITY_KEY = 'mizan_prayer_city_v1';
 const LS_SCHOOL_KEY = 'mizan_asr_school_v1';
 const LS_OVERRIDES_KEY = 'mizan_prayer_overrides_v1';
@@ -90,6 +99,7 @@ type EntryMode = 'named' | 'guest' | null;
 const NAV_SECTIONS: { id: NavViewId; label: string; shortLabel: string; icon: typeof Sun }[] = [
   { id: 'overview', label: "Umumiy ko'rinish", shortLabel: 'Asosiy', icon: LayoutDashboard },
   { id: 'jadval', label: 'Dars jadvali', shortLabel: 'Jadval', icon: CalendarDays },
+  { id: 'english', label: 'English vocabulary', shortLabel: 'English', icon: Languages },
   { id: 'namoz', label: '1. Namoz', shortLabel: 'Namoz', icon: Sun },
   { id: 'uyqu', label: '2. Uyqu', shortLabel: 'Uyqu', icon: Moon },
   { id: 'amallar', label: '3. Amallar', shortLabel: 'Amallar', icon: Sparkles },
@@ -133,19 +143,50 @@ function loadInitialLogs(): Record<string, DailyLog> {
   return {};
 }
 
-function loadInitialSchedule(): ScheduleSlot[] {
+function loadInitialGrade(): GradeClassId {
   try {
-    const raw = localStorage.getItem(LS_SCHEDULE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as ScheduleSlot[];
-      if (Array.isArray(parsed) && parsed.length === DEFAULT_WEEKLY_SCHEDULE.length) {
-        return parsed;
+    const raw = localStorage.getItem(LS_SCHEDULE_GRADE_KEY);
+    if (raw === '5-sinf' || raw === '8-sinf' || raw === '10-sinf') {
+      return raw;
+    }
+  } catch {
+    // ignore
+  }
+  return '8-sinf';
+}
+
+function loadInitialSchedulesByGrade(): Record<GradeClassId, ScheduleSlot[]> {
+  const base: Record<GradeClassId, ScheduleSlot[]> = {
+    '5-sinf': SCHEDULES_BY_GRADE['5-sinf'],
+    '8-sinf': SCHEDULES_BY_GRADE['8-sinf'],
+    '10-sinf': SCHEDULES_BY_GRADE['10-sinf'],
+  };
+  try {
+    const rawMap = localStorage.getItem(LS_SCHEDULES_MAP_KEY);
+    if (rawMap) {
+      const parsed = JSON.parse(rawMap) as Partial<Record<GradeClassId, ScheduleSlot[]>>;
+      if (Array.isArray(parsed['5-sinf']) && parsed['5-sinf'].length === 8) {
+        base['5-sinf'] = parsed['5-sinf'];
+      }
+      if (Array.isArray(parsed['8-sinf']) && parsed['8-sinf'].length === 8) {
+        base['8-sinf'] = parsed['8-sinf'];
+      }
+      if (Array.isArray(parsed['10-sinf']) && parsed['10-sinf'].length === 7) {
+        base['10-sinf'] = parsed['10-sinf'];
+      }
+      return base;
+    }
+    const legacyRaw = localStorage.getItem(LS_SCHEDULE_KEY);
+    if (legacyRaw) {
+      const parsedLegacy = JSON.parse(legacyRaw) as ScheduleSlot[];
+      if (Array.isArray(parsedLegacy) && parsedLegacy.length === 8) {
+        base['8-sinf'] = parsedLegacy;
       }
     }
   } catch {
     // ignore storage errors
   }
-  return DEFAULT_WEEKLY_SCHEDULE;
+  return base;
 }
 
 function loadInitialString(key: string, fallback: string): string {
@@ -215,7 +256,11 @@ export default function App() {
   const [profile, setProfile] = useState<UserProfile>(() => loadInitialProfile());
   const [entryMode, setEntryMode] = useState<EntryMode>(() => loadInitialEntryMode());
   const [logs, setLogs] = useState<Record<string, DailyLog>>(() => loadInitialLogs());
-  const [schedule, setSchedule] = useState<ScheduleSlot[]>(() => loadInitialSchedule());
+  const [scheduleGrade, setScheduleGrade] = useState<GradeClassId>(() => loadInitialGrade());
+  const [schedulesByGrade, setSchedulesByGrade] = useState<Record<GradeClassId, ScheduleSlot[]>>(() =>
+    loadInitialSchedulesByGrade(),
+  );
+  const schedule = schedulesByGrade[scheduleGrade] ?? getDefaultScheduleForGrade(scheduleGrade);
   const [prayerCityId, setPrayerCityId] = useState<string>(() =>
     loadInitialString(LS_CITY_KEY, 'toshkent'),
   );
@@ -316,14 +361,15 @@ export default function App() {
     }
   }, [logs]);
 
-  // Persist schedule & prayer time settings locally
+  // Persist schedule grade & per-grade schedules locally
   useEffect(() => {
     try {
-      localStorage.setItem(LS_SCHEDULE_KEY, JSON.stringify(schedule));
+      localStorage.setItem(LS_SCHEDULE_GRADE_KEY, scheduleGrade);
+      localStorage.setItem(LS_SCHEDULES_MAP_KEY, JSON.stringify(schedulesByGrade));
     } catch {
       // ignore quota
     }
-  }, [schedule]);
+  }, [scheduleGrade, schedulesByGrade]);
 
   useEffect(() => {
     try {
@@ -579,6 +625,8 @@ export default function App() {
       localStorage.removeItem(LS_PROFILE_KEY);
       localStorage.removeItem(LS_LOGS_KEY);
       localStorage.removeItem(LS_SCHEDULE_KEY);
+      localStorage.removeItem(LS_SCHEDULE_GRADE_KEY);
+      localStorage.removeItem(LS_SCHEDULES_MAP_KEY);
       localStorage.removeItem(LS_CITY_KEY);
       localStorage.removeItem(LS_SCHOOL_KEY);
       localStorage.removeItem(LS_OVERRIDES_KEY);
@@ -587,12 +635,19 @@ export default function App() {
       localStorage.removeItem('mizan_hifz_prefs_v1');
       localStorage.removeItem('mizan_weekend_plans_v1');
       localStorage.removeItem('mizan_home_guest_plans_v1');
+      localStorage.removeItem('mizan_book_reader_progress_v1');
+      localStorage.removeItem('mizan_english_vocab_state_v1');
     } catch {
       // ignore storage errors
     }
     setProfile(createDefaultProfile('local-user', 'Foydalanuvchi'));
     setLogs({});
-    setSchedule(DEFAULT_WEEKLY_SCHEDULE);
+    setScheduleGrade('8-sinf');
+    setSchedulesByGrade({
+      '5-sinf': SCHEDULES_BY_GRADE['5-sinf'],
+      '8-sinf': SCHEDULES_BY_GRADE['8-sinf'],
+      '10-sinf': SCHEDULES_BY_GRADE['10-sinf'],
+    });
     setPrayerCityId('toshkent');
     setAsrSchool('hanafi');
     setCustomPrayerTimes({});
@@ -763,6 +818,7 @@ export default function App() {
         : [
             { id: 'overview', label: 'Asosiy' },
             { id: 'jadval', label: 'Dars jadvali' },
+            { id: 'english', label: 'English' },
             { id: 'quron', label: "Qur'on vaqti" },
             { id: 'statistika', label: 'Statistika' },
             { id: 'maslahatchi', label: 'AI Maslahatchi' },
@@ -1142,6 +1198,7 @@ export default function App() {
               stats={currentStats}
               prayerTimes={prayerTimes}
               cityId={prayerCityId}
+              scheduleGrade={scheduleGrade}
               schedule={schedule}
               onNavigate={setActiveView}
               onRequestNamedEntry={() => setEntryMode(null)}
@@ -1150,12 +1207,26 @@ export default function App() {
 
           {activeView === 'jadval' && !isGuest && (
             <DarsJadvaliSection
+              grade={scheduleGrade}
               schedule={schedule}
               selectedDateKey={selectedDateKey}
-              onChange={setSchedule}
-              onReset={() => setSchedule(DEFAULT_WEEKLY_SCHEDULE)}
+              onChangeGrade={setScheduleGrade}
+              onChange={(nextSlots) =>
+                setSchedulesByGrade((prev) => ({
+                  ...prev,
+                  [scheduleGrade]: nextSlots,
+                }))
+              }
+              onReset={() =>
+                setSchedulesByGrade((prev) => ({
+                  ...prev,
+                  [scheduleGrade]: getDefaultScheduleForGrade(scheduleGrade),
+                }))
+              }
             />
           )}
+
+          {activeView === 'english' && !isGuest && <EnglishVocabularySection />}
 
           {activeView === 'namoz' && (
             <NamozSection
